@@ -3,6 +3,7 @@ import { errorMessage } from '@/api/client'
 import { qk, queryClient } from '@/api/query'
 import { importFile, type Element, type PaperBase, type PaperSpec } from '@/api/studio'
 import { toast } from '@/lib/toast'
+import { isFlowDocumentV2, legacyToDocV2, normalizeDocV2, plainToDocV2, type FlowDocumentV2 } from './doc'
 import { aabb, corners, localBox, type Box } from './geometry'
 import {
   elementOnPage, clone, elementName, makeFlow, makeGcode, makeImage, makeShape, makeText, makeVector, maxZ, newId, newPage, normalizeZ,
@@ -154,13 +155,16 @@ export async function addFiles(files: File[], as: 'element' | 'letter' = 'elemen
         if (r.data.analysis.warnings?.length) toast.warning(`${f.name}：${r.data.analysis.warnings.length} 条警告`, { description: r.data.analysis.warnings.slice(0, 3).join('；') })
       } else if (r.kind === 'text') {
         if (as === 'letter') {
-          setLetterText(r.data.text, 'plain')
+          setLetterDocument(plainToDocV2(r.data.text))
           continue
         }
         el = makeText(0, 0, z, defaultFontId(), r.data.text)
         if (el.type === 'text') el.props.box = { w: Math.min(120, maxW), h: Math.min(120, Math.max(20, (r.data.text.split('\n').length + 1) * 10.4)) }
       } else if (r.kind === 'document') {
-        setLetterText(r.data.content, r.data.format)
+        const importedDoc = isFlowDocumentV2(r.data.document)
+          ? normalizeDocV2(r.data.document)
+          : legacyToDocV2(r.data.content, r.data.format)
+        setLetterDocument(importedDoc)
         if (r.data.warnings?.length) toast.warning(`${f.name}`, { description: r.data.warnings.join('；') })
         else toast.success(`已导入文本框内容：${f.name}`)
         continue
@@ -189,18 +193,25 @@ export async function addFiles(files: File[], as: 'element' | 'letter' = 'elemen
   toast.success(made.length > 1 ? `已添加 ${made.length} 个元素` : `已添加 ${elementName(made[0])}`)
 }
 
-export function setLetterText(text: string, format?: 'plain' | 'markdown' | 'html') {
+export function setLetterDocument(document: FlowDocumentV2) {
+  const normalized = normalizeDocV2(document)
   const s = useStudio.getState()
   s.edit((doc) => {
     const page = doc.pages[s.view.page] ?? doc.pages[0]
     const flow = page.elements.find((e) => e.type === 'flow_text')
     if (flow && flow.type === 'flow_text') {
-      flow.props.text = text
-      if (format) flow.props.format = format
+      flow.props.document = normalized
+      flow.props.format = 'document_v2'
+      flow.props.text = ''
+      flow.props.editor_document = null
     } else {
-      page.elements = normalizeZ([{ ...makeFlow(defaultFontId(), text, format ?? 'html'), z: -1 }, ...page.elements])
+      page.elements = normalizeZ([{ ...makeFlow(defaultFontId(), '', 'document_v2', normalized), z: -1 }, ...page.elements])
     }
   })
+}
+
+export function setLetterText(text: string, format?: 'plain' | 'markdown' | 'html' | 'document_v2') {
+  setLetterDocument(legacyToDocV2(text, format ?? 'plain'))
 }
 
 /** Switch document mode: letter adds a flow_text body on the current page; free removes it (undoable). */

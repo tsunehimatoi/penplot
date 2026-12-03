@@ -194,18 +194,34 @@ def _flow_text_pages(el, paper, res, variables, settings, warn, editor_layout=No
         warn['missing'] |= doc.missing
         return out or [[]]
 
+    from .doc_convert import legacy_to_doc_v2
     from .rich_layout import RichTextDocument
-    editor_document = pr.get('editor_document')
-    content = text
-    if (rich_fmt == 'html' and editor_document and editor_document.get('version') == 1
-            and editor_document.get('source_crc32') == zlib.crc32(raw_text.encode('utf-8', errors='replace'))):
-        from .rich_text import parse_editor_document
-        blocks = parse_editor_document(editor_document, lambda value: substitute(value, variables))
-        if blocks is not None:
-            content = blocks
+
+    doc_seed = _seed(pr, el.get('id'))
+    doc_v2 = pr.get('document')
+    if doc_v2 and isinstance(doc_v2, dict) and doc_v2.get('version') == 2:
+        content_doc = doc_v2
+        doc_vars = variables
+    else:
+        editor_document = pr.get('editor_document')
+        # Preserve variable substitution behavior for legacy text/editor_document
+        if (rich_fmt == 'html' and editor_document and editor_document.get('version') == 1
+                and editor_document.get('source_crc32') == zlib.crc32(raw_text.encode('utf-8', errors='replace'))):
+            from .rich_text import parse_editor_document
+            from .doc_convert import ir_blocks_to_doc_v2
+            blocks = parse_editor_document(editor_document, lambda value: substitute(value, variables))
+            if blocks is not None:
+                content_doc = ir_blocks_to_doc_v2(blocks)
+            else:
+                content_doc = legacy_to_doc_v2(text, rich_fmt)
+            doc_vars = None
+        else:
+            content_doc = legacy_to_doc_v2(text, rich_fmt)
+            doc_vars = None
+
     rdoc = RichTextDocument(
         page, font, _fonts_set(pr.get('jitter')), settings=settings,
-        rng=random.Random(_seed(pr, el.get('id'))),
+        rng=random.Random(doc_seed),
         text_size=float(pr.get('text_size', 1.0)),
         char_space=float(pr.get('char_space', 0.0)), font_mix=mix,
         font_roles=roles,
@@ -213,9 +229,11 @@ def _flow_text_pages(el, paper, res, variables, settings, warn, editor_layout=No
         rich_style=pr.get('rich_style'),
         layout_boxes=layout_boxes,
         editor_layout=editor_layout,
+        doc_seed=doc_seed,
+        font_loader=res.font,
     )
-    out = rdoc.layout_and_render(content, fmt_name=rich_fmt, para_fmt=fmt,
-                                 align=pr.get('align', 'L'))
+    out = rdoc.layout_and_render(content_doc, fmt_name='document_v2', para_fmt=fmt,
+                                 align=pr.get('align', 'L'), variables=doc_vars, doc_seed=doc_seed)
     warn['missing'] |= rdoc.missing
     return out
 

@@ -4,7 +4,8 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 
-from ..schemas import FileInfo, PlacementInfo, RenderExport, RenderResult, RenderSave, RenderTextRequest, Task, TaskRef
+from ..schemas import (FileInfo, PlacementInfo, RenderExport, RenderFragmentRequest, RenderFragmentResult,
+                       RenderResult, RenderSave, RenderTextRequest, Task, TaskRef)
 from ..schemas import ClearRecords, ClearedRecords
 from ._util import attachment, wait_or_202
 
@@ -18,6 +19,13 @@ async def render_text(body: RenderTextRequest, request: Request,
     slot = request.headers.get('x-render-slot')
     task = await run_in_threadpool(c.render.submit_text, body, slot)
     return await wait_or_202(c, task, wait)
+
+
+@router.post('/render/fragment', response_model=RenderFragmentResult)
+async def render_fragment(body: RenderFragmentRequest, request: Request):
+    """Fast LRU-cached vector fragment render for math / chart / svg blocks."""
+    c = request.app.state.ctx
+    return await run_in_threadpool(c.render.render_fragment, body)
 
 
 @router.get('/render/{rid}', response_model=RenderResult)

@@ -1,14 +1,18 @@
 """RenderService: builds task args (papers, fonts, files resolved in the
 parent), stores results in the tmpfs render cache, previews, exports, batch."""
 import asyncio
+import collections
 import copy
+import hashlib
 import io
 import json
 import logging
+import math
 import os
 import secrets
 import shutil
 import struct
+import threading
 import zipfile
 
 from ..font_resolver import fallback_list, role_font_ids
@@ -29,6 +33,9 @@ class RenderService:
         self.cfg = ctx.cfg
         self.root = ctx.cfg.render_dir
         os.makedirs(self.root, exist_ok=True)
+        self._frag_cache: collections.OrderedDict = collections.OrderedDict()
+        self._frag_lock = threading.Lock()
+        self._frag_max = 512
 
     # ------------------------------------------------------------ args
     def _doc_refs(self, doc):
@@ -42,6 +49,10 @@ class RenderService:
                     if m.get('font_id'):
                         fonts.add(m['font_id'])
                 fonts.update(v for v in role_font_ids(pr.get('font_roles')) if v)
+                doc_v2 = pr.get('document')
+                if isinstance(doc_v2, dict):
+                    from ..layout_cache import _document_run_font_ids
+                    fonts.update(_document_run_font_ids(doc_v2))
                 if pr.get('text_font_id'):              # svg <text>
                     fonts.add(pr['text_font_id'])
                 fonts.update(v for v in (pr.get('text_font_map') or {}).values() if v)
@@ -145,6 +156,206 @@ class RenderService:
                'pages': [{'id': 'p1', 'paper': None, 'origin': None, 'elements': [el]}]}
         rid, args = self._args(doc, None, None, {}, body.overrides, body.profile_id, None, '文本')
         return self.ctx.tasks.submit('render_text', args, slot=slot, on_done=self._on_done)
+
+    # ------------------------------------------------------------ fragment render (math/chart/svg)
+    @staticmethod
+    def _paths_to_polylines(paths) -> list[list[list[float]]]:
+        polylines: list[list[list[float]]] = []
+        for p in paths:
+            c = p.coords
+            ops = p.ops
+            if not ops:
+                continue
+            cur: list[list[float]] = []
+            for i, op in enumerate(ops):
+                pt = [round(float(c[2 * i]), 4), round(float(c[2 * i + 1]), 4)]
+                if op == 0:
+                    if len(cur) >= 2:
+                        polylines.append(cur)
+                    cur = [pt]
+                else:
+                    cur.append(pt)
+            if len(cur) >= 2:
+                polylines.append(cur)
+        return polylines
+
+    def render_fragment(self, body) -> dict:
+        """Render a single math/chart/svg fragment to mm polylines with LRU caching."""
+        from ..geometry import Affine2D, Path
+        from ..layout import FontsSet, PageInfo
+        from ..math_layout import render_handwritten_math
+        from ..rich_layout import RichTextDocument
+        from ..rich_renderers import render_chart_paths, render_svg_paths
+
+        c = self.ctx
+        default_font = c.fonts.default_font(c.settings.value('default_font'))
+        fid = body.font_id if (body.font_id and c.fonts.exists(body.font_id)) else default_font
+
+        raw_roles = body.font_roles.model_dump(exclude_none=True) if body.font_roles else {}
+        resolved_roles = {}
+        role_ids_for_key: dict = {}
+        for rk in ('en', 'zh', 'symbol', 'fallback'):
+            val = raw_roles.get(rk)
+            if not val:
+                continue
+            if rk == 'fallback':
+                fids = [f for f in fallback_list(val) if c.fonts.exists(f)]
+                if fids:
+                    resolved_roles[rk] = [c.fonts.font(f) for f in fids]
+                    role_ids_for_key[rk] = fids
+            elif c.fonts.exists(val):
+                resolved_roles[rk] = c.fonts.font(val)
+                role_ids_for_key[rk] = val
+
+        rs = body.rich_style.model_dump(exclude_none=True) if body.rich_style else {}
+        em_mm = float(body.em_mm)
+        line_h = float(body.line_h_mm or max(1.0, em_mm / 0.9))
+        width_mm = float(body.width_mm or 150.0)
+        height_mm = float(body.height_mm) if body.height_mm else None
+
+        font_sig = []
+        for check_fid in [fid] + list(role_font_ids(role_ids_for_key)):
+            if check_fid and c.fonts.exists(check_fid):
+                row = c.fonts._rows.get(check_fid)
+                font_sig.append((check_fid, row['mtime'] if row else 0, row['size_bytes'] if row else 0))
+
+        key_obj = {
+            'v': 1,
+            'kind': body.kind,
+            'payload': body.payload,
+            'em_mm': round(em_mm, 4),
+            'width_mm': round(width_mm, 4),
+            'height_mm': round(height_mm, 4) if height_mm is not None else None,
+            'line_h_mm': round(line_h, 4),
+            'display': bool(body.display),
+            'border': bool(body.border),
+            'fonts': font_sig,
+            'roles': role_ids_for_key,
+            'rich_style': rs,
+        }
+        key = hashlib.sha256(json.dumps(key_obj, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()[:32]
+        with self._frag_lock:
+            cached = self._frag_cache.get(key)
+            if cached is not None:
+                self._frag_cache.move_to_end(key)
+                return cached
+
+        font = c.fonts.font(fid) if (fid and c.fonts.exists(fid)) else c.fonts.font('penplot-sans')
+        page = PageInfo(pageWidth=width_mm, pageHeight=max(line_h * 20, height_mm or line_h * 20),
+                        leftGap=0.0, rightGap=0.0, topGap=0.0, bottomGap=0.0, lineNum=20)
+        rdoc = RichTextDocument(page, font, FontsSet(), text_size=1.0, font_roles=resolved_roles or None, rich_style=rs)
+        rdoc._reset_pages()
+
+        paths: list[Path] = []
+        out_w = 0.0
+        out_h = line_h
+        baseline = line_h * 0.75
+        lines_used = 1
+
+        if body.kind == 'math':
+            payload = body.payload
+            if isinstance(payload, dict):
+                latex = str(payload.get('latex') or '')
+                display = bool(payload.get('display', body.display))
+                border = bool(payload.get('border', body.border))
+            else:
+                latex = str(payload or '')
+                display = bool(body.display)
+                border = bool(body.border)
+            math_scale = float(rs.get('math_scale', 1.0) or 1.0)
+            eff_em = em_mm * math_scale
+            mpaths, mw, mh, mb = render_handwritten_math(latex, eff_em, rdoc._math_glyph, display=display)
+            pad = min(0.7, 0.12 * line_h, 0.12 * width_mm) if border and mpaths else 0.0
+            if not display:
+                clearance = line_h * 0.04 + pad
+                avail_h = max(0.5, line_h - 2 * clearance)
+                s = min(1.0, avail_h / mh if mh > 0 else 1.0,
+                        (width_mm - 2 * pad) / mw if (mw > 0 and width_mm > 2 * pad) else 1.0)
+                if s < 1.0:
+                    for mp in mpaths:
+                        mp.transform(Affine2D().scale(s, s))
+                    mw *= s
+                    mh *= s
+                    mb *= s
+                if pad:
+                    for mp in mpaths:
+                        mp.transform(Affine2D().translate(pad, pad))
+                    rect = Path()
+                    rect.rect(0.0, 0.0, mw + 2 * pad, mh + 2 * pad)
+                    mpaths.append(rect)
+                    mw += 2 * pad
+                    mh += 2 * pad
+                    mb += pad
+                paths, out_w, out_h, baseline, lines_used = mpaths, mw, mh, mb, 1
+            else:
+                clearance = line_h * 0.04 + pad
+                inner_w = max(1.0, width_mm - 2 * pad)
+                inner_h = max(line_h, (height_mm or line_h * 20) - 2 * clearance)
+                s = min(1.0, inner_w / mw if mw > 0 else 1.0, inner_h / mh if mh > 0 else 1.0)
+                if s < 1.0:
+                    for mp in mpaths:
+                        mp.transform(Affine2D().scale(s, s))
+                    mw *= s
+                    mh *= s
+                    mb *= s
+                if pad and mpaths:
+                    for mp in mpaths:
+                        mp.transform(Affine2D().translate(pad, pad))
+                    rect = Path()
+                    rect.rect(0.0, 0.0, mw + 2 * pad, mh + 2 * pad)
+                    mpaths.append(rect)
+                    mw += 2 * pad
+                    mh += 2 * pad
+                    mb += pad
+                lines_used = max(1, int(math.ceil((mh + 2 * line_h * 0.04) / line_h)))
+                paths, out_w, out_h, baseline = mpaths, mw, mh, mb
+
+        elif body.kind == 'chart':
+            payload = body.payload if isinstance(body.payload, dict) else {}
+            spec = payload.get('spec') if isinstance(payload.get('spec'), dict) else payload
+            chart_lines = max(3, min(30, int(payload.get('lines') or spec.get('lines') or rs.get('chart_lines', 8) or 8)))
+            ch_h = (height_mm if height_mm is not None else (chart_lines * line_h - 1.5))
+            ch_h = max(6.0, ch_h)
+            rdoc._cur_page = []
+            cpaths = render_chart_paths(spec, width_mm, ch_h, em_mm, rdoc.draw_text_string)
+            paths = list(cpaths) + list(rdoc._cur_page)
+            out_w = width_mm
+            out_h = ch_h
+            baseline = ch_h
+            lines_used = chart_lines
+
+        elif body.kind == 'svg':
+            payload = body.payload
+            if isinstance(payload, dict):
+                svg_str = str(payload.get('svg') or '')
+                h_lines = payload.get('heightLines') or payload.get('height_lines')
+            else:
+                svg_str = str(payload or '')
+                h_lines = None
+            max_lines = float(h_lines) if h_lines else float(rs.get('chart_lines', 8) or 8)
+            max_h = height_mm if height_mm is not None else max_lines * line_h
+            spaths, sw, sh = render_svg_paths(
+                svg_str, width_mm, max_h,
+                font_for=lambda _fams: font,
+                fonts_set=FontsSet(), rng=rdoc.rng, missing=rdoc.missing,
+                missing_glyph='box',
+            )
+            lines_used = max(1, int(math.ceil(sh / line_h))) if sh > 0 else 1
+            paths, out_w, out_h, baseline = spaths, sw, sh, sh
+
+        res = {
+            'key': key,
+            'width_mm': round(float(out_w), 4),
+            'height_mm': round(float(out_h), 4),
+            'baseline_mm': round(float(baseline), 4),
+            'lines_used': int(lines_used),
+            'paths': self._paths_to_polylines(paths),
+        }
+        with self._frag_lock:
+            self._frag_cache[key] = res
+            while len(self._frag_cache) > self._frag_max:
+                self._frag_cache.popitem(last=False)
+        return res
 
     def overrides_affect_gcode(self, ov, rid=None):
         """True if applying `ov` to render `rid` would change its G-code.

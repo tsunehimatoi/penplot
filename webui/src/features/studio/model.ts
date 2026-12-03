@@ -1,8 +1,17 @@
 /** Composition model helpers (03-backend §3.3, 04 §8). Pure functions — no React. */
 import type {
-  DocPage, Element, ElementType, Jitter, LayoutBox, Margins, OriginSpec, PaperBase, PaperRef, PaperSpec, ProjectDoc, Transform,
+  DocPage, Element, ElementType, FlowTextElement, Jitter, LayoutBox, Margins, OriginSpec, PaperBase, PaperRef, PaperSpec, ProjectDoc, Transform,
 } from '@/api/studio'
 import { uid } from '@/lib/id'
+import {
+  createEmptyDocV2,
+  docV2ExtractChars,
+  docV2UsedVariables,
+  isFlowDocumentV2,
+  legacyToDocV2,
+  normalizeDocV2,
+  type FlowDocumentV2,
+} from './doc'
 
 export const IDENTITY: Transform = { x: 0, y: 0, scale: 1, sx: 1, sy: 1, rotation: 0 }
 
@@ -317,13 +326,59 @@ export const DEFAULT_RICH_STYLE = {
   code_box: true,
 }
 
-export function makeFlow(fontId: string | null, text = '', format: 'plain' | 'markdown' | 'html' = 'html'): Element {
+/** Resolve a FlowTextElement into its canonical FlowDocumentV2 (migrating legacy text/format on the fly). */
+export function resolveFlowDocument(el: FlowTextElement): FlowDocumentV2 {
+  if (isFlowDocumentV2(el.props.document)) return el.props.document
+  return legacyToDocV2(el.props.text ?? '', el.props.format, el.props.editor_document)
+}
+
+/** Auto-upgrade any legacy flow_text elements in a ProjectDoc into canonical FlowDocumentV2 (structural sharing). */
+export function upgradeLegacyProjectDoc(doc: ProjectDoc): ProjectDoc {
+  let changed = false
+  const pages = doc.pages.map((page) => {
+    let pageChanged = false
+    const elements = page.elements.map((el) => {
+      if (el.type !== 'flow_text') return el
+      if (isFlowDocumentV2(el.props.document) && el.props.format === 'document_v2') return el
+      pageChanged = true
+      const upgraded = isFlowDocumentV2(el.props.document)
+        ? normalizeDocV2(el.props.document)
+        : legacyToDocV2(el.props.text ?? '', el.props.format, el.props.editor_document)
+      return {
+        ...el,
+        props: {
+          ...el.props,
+          format: 'document_v2' as const,
+          document: upgraded,
+          editor_document: null,
+        },
+      }
+    })
+    if (!pageChanged) return page
+    changed = true
+    return { ...page, elements }
+  })
+  return changed ? { ...doc, pages } : doc
+}
+
+export function makeFlow(
+  fontId: string | null,
+  text = '',
+  format: 'plain' | 'markdown' | 'html' | 'document_v2' = 'document_v2',
+  document?: FlowDocumentV2 | null,
+): Element {
+  const docV2 = document
+    ? normalizeDocV2(document)
+    : text
+      ? legacyToDocV2(text, format === 'document_v2' ? 'plain' : format)
+      : createEmptyDocV2()
   return {
     ...base('flow_text', 0, 0, 0),
     type: 'flow_text',
     name: '文本框',
     props: {
-      text, format, rich_style: { ...DEFAULT_RICH_STYLE }, font_id: fontId, font_mix: null, text_size: 1, char_space: 0, align: 'L',
+      text: '', format: 'document_v2', document: docV2, editor_document: null,
+      rich_style: { ...DEFAULT_RICH_STYLE }, font_id: fontId, font_mix: null, text_size: 1, char_space: 0, align: 'L',
       paragraph: { spe_type: 0, spe_value: 0, left: 0, right: 0 }, line_num: null, jitter: { ...NO_JITTER },
       seed: Math.floor(Math.random() * 10000), missing_glyph: 'box',
     },
@@ -429,7 +484,14 @@ export function isLetterMode(doc: ProjectDoc) {
 /** Fonts referenced by the doc (for coverage checks). */
 export function docText(doc: ProjectDoc): string {
   let t = ''
-  for (const p of doc.pages) for (const e of p.elements) if (e.type === 'text' || e.type === 'flow_text') t += e.props.text
+  for (const p of doc.pages) {
+    for (const e of p.elements) {
+      if (e.type === 'text') t += e.props.text
+      else if (e.type === 'flow_text') {
+        t += isFlowDocumentV2(e.props.document) ? docV2ExtractChars(e.props.document) : e.props.text
+      }
+    }
+  }
   return t
 }
 
@@ -441,7 +503,18 @@ export function usedVariables(doc: ProjectDoc): string[] {
     if (!s) return
     for (const m of s.matchAll(re)) set.add(m[1])
   }
-  for (const p of doc.pages) for (const e of p.elements) if (e.type === 'text' || e.type === 'flow_text') scan(e.props.text)
+  for (const p of doc.pages) {
+    for (const e of p.elements) {
+      if (e.type === 'text') scan(e.props.text)
+      else if (e.type === 'flow_text') {
+        if (isFlowDocumentV2(e.props.document)) {
+          for (const v of docV2UsedVariables(e.props.document)) set.add(v)
+        } else {
+          scan(e.props.text)
+        }
+      }
+    }
+  }
   scan(doc.print?.start_gcode)
   scan(doc.print?.end_gcode)
   return [...set]
@@ -450,7 +523,12 @@ export function usedVariables(doc: ProjectDoc): string[] {
 /** Stable key of what affects an element's local paths (transform excluded — 03 §3.3). */
 export function elementKey(el: Element, paper: PaperBase, vars: Record<string, string>): string {
   const p = el.type === 'flow_text' ? JSON.stringify([paper.width_mm, paper.height_mm, paper.orientation, paper.margins, paper.ruling, paper.layout_boxes ?? []]) : ''
-  const usesVars = (el.type === 'text' || el.type === 'flow_text') && el.props.text.includes('{{')
+  const usesVars =
+    (el.type === 'text' && el.props.text.includes('{{')) ||
+    (el.type === 'flow_text' &&
+      (isFlowDocumentV2(el.props.document)
+        ? docV2UsedVariables(el.props.document).length > 0
+        : el.props.text.includes('{{')))
   const textRenderKey = el.type === 'flow_text' || el.type === 'text'
     ? `text-layout-v10|${el.props.seed == null ? el.id : ''}|`
     : ''

@@ -18,13 +18,15 @@ export const ElementView = React.memo(function ElementView({
   outWork: boolean
   hovered: boolean
 }) {
-  const { d, bbox, r, stale, isText: isTextEl } = useElementPreview(el, paper, sub)
+  // Text (`flow_text` / `text`) strokes are rendered on the high-DPI Canvas2D `<InkCanvas>`
+  // so we skip SVG `<path d={...}>` serialization and DOM churn completely for text elements.
+  const { d, bbox, r, stale, isText: isTextEl } = useElementPreview(el, paper, sub, { needSvgD: false })
   const lb = localBox(el, paper, bbox)
   const strokeW = Math.max(0.9, 0.3 * zoom)
 
   const isSourceImage = el.type === 'image' && (showSource || !d)
   const showPending = !isTextEl && !d && (!r || r.status === 'pending')
-  const showError = r?.status === 'error'
+  const showError = !isTextEl && r?.status === 'error'
   const pathOpacity = stale ? 0.45 : 1
 
   return (
@@ -41,7 +43,7 @@ export const ElementView = React.memo(function ElementView({
           style={{ pointerEvents: 'none' }}
         />
       ) : null}
-      {d && !hideInk ? (
+      {!isTextEl && d && !hideInk ? (
         <path
           d={d}
           fill="none"

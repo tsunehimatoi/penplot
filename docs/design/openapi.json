@@ -3,7 +3,7 @@
  "info": {
   "title": "penplot desktop workbench API",
   "description": "写字机 / 笔式绘图仪桌面工作台 API。错误体：`{\"error\":{\"code\",\"message\",\"detail\"}}`。",
-  "version": "0.5.2"
+  "version": "0.5.3"
  },
  "paths": {
   "/api/v1/fonts": {
@@ -553,6 +553,67 @@
       }
      }
     ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GlyphPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "fonts"
+    ],
+    "summary": "Glyphs Batch",
+    "description": "Return deduplicated glyph outlines for arbitrary-length text (not limited by GET URL length).",
+    "operationId": "glyphs_batch_api_v1_fonts__font_id__glyphs_post",
+    "parameters": [
+     {
+      "name": "font_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Font Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GlyphBatchRequest"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -1944,6 +2005,58 @@
        }
       },
       "description": "Accepted"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/render/fragment": {
+   "post": {
+    "tags": [
+     "render"
+    ],
+    "summary": "Render Fragment",
+    "description": "Fast LRU-cached vector fragment render for math / chart / svg blocks.",
+    "operationId": "render_fragment_api_v1_render_fragment_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RenderFragmentRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RenderFragmentResult"
+        }
+       }
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -8200,6 +8313,43 @@
     "type": "object",
     "title": "BufferState"
    },
+   "ChartBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "chart",
+      "title": "Type",
+      "default": "chart"
+     },
+     "spec": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Spec"
+     },
+     "lines": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 30.0,
+        "minimum": 3.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lines"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "ChartBlockV2"
+   },
    "ClearJobs": {
     "properties": {
      "ids": {
@@ -8277,6 +8427,46 @@
      "skipped_ids"
     ],
     "title": "ClearedRecords"
+   },
+   "CodeBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "code",
+      "title": "Type",
+      "default": "code"
+     },
+     "code": {
+      "type": "string",
+      "title": "Code",
+      "default": ""
+     },
+     "lang": {
+      "type": "string",
+      "title": "Lang",
+      "default": ""
+     },
+     "boxed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Boxed"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "CodeBlockV2"
    },
    "CommandRequest": {
     "properties": {
@@ -8612,7 +8802,7 @@
     ],
     "title": "DxfElement"
    },
-   "EditorDocumentNode": {
+   "EditorDocumentNode-Input": {
     "properties": {
      "kind": {
       "type": "string",
@@ -8633,7 +8823,59 @@
       "anyOf": [
        {
         "items": {
-         "$ref": "#/components/schemas/EditorDocumentNode"
+         "$ref": "#/components/schemas/EditorDocumentNode-Input"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Children"
+     },
+     "attributes": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Attributes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "EditorDocumentNode"
+   },
+   "EditorDocumentNode-Output": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text"
+     },
+     "children": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/EditorDocumentNode-Output"
         },
         "type": "array"
        },
@@ -8694,6 +8936,17 @@
       "type": "integer",
       "title": "Blockidx"
      },
+     "blockId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Blockid"
+     },
      "page": {
       "type": "integer",
       "title": "Page"
@@ -8752,6 +9005,17 @@
       "type": "integer",
       "title": "Blockidx"
      },
+     "blockId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Blockid"
+     },
      "page": {
       "type": "integer",
       "title": "Page"
@@ -8783,6 +9047,28 @@
      "endX": {
       "type": "number",
       "title": "Endx"
+     },
+     "lineIndex": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lineindex"
+     },
+     "baselineY": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Baseliney"
      }
     },
     "type": "object",
@@ -9128,7 +9414,68 @@
     "type": "object",
     "title": "FilePatch"
    },
-   "FlowEditorDocument": {
+   "FlowDocumentV2": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "const": 2,
+      "title": "Version",
+      "default": 2
+     },
+     "blocks": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/ParagraphBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/TableBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/MathBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/CodeBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/ChartBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/SvgBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/HrBlockV2"
+        },
+        {
+         "$ref": "#/components/schemas/PageBreakBlockV2"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "type",
+        "mapping": {
+         "chart": "#/components/schemas/ChartBlockV2",
+         "code": "#/components/schemas/CodeBlockV2",
+         "hr": "#/components/schemas/HrBlockV2",
+         "math": "#/components/schemas/MathBlockV2",
+         "pageBreak": "#/components/schemas/PageBreakBlockV2",
+         "paragraph": "#/components/schemas/ParagraphBlockV2",
+         "svg": "#/components/schemas/SvgBlockV2",
+         "table": "#/components/schemas/TableBlockV2"
+        }
+       }
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Blocks"
+     }
+    },
+    "type": "object",
+    "required": [
+     "blocks"
+    ],
+    "title": "FlowDocumentV2"
+   },
+   "FlowEditorDocument-Input": {
     "properties": {
      "version": {
       "type": "integer",
@@ -9144,7 +9491,7 @@
      },
      "blocks": {
       "items": {
-       "$ref": "#/components/schemas/EditorDocumentNode"
+       "$ref": "#/components/schemas/EditorDocumentNode-Input"
       },
       "type": "array",
       "title": "Blocks"
@@ -9157,7 +9504,36 @@
     ],
     "title": "FlowEditorDocument"
    },
-   "FlowTextElement": {
+   "FlowEditorDocument-Output": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "const": 1,
+      "title": "Version",
+      "default": 1
+     },
+     "source_crc32": {
+      "type": "integer",
+      "maximum": 4294967295.0,
+      "minimum": 0.0,
+      "title": "Source Crc32"
+     },
+     "blocks": {
+      "items": {
+       "$ref": "#/components/schemas/EditorDocumentNode-Output"
+      },
+      "type": "array",
+      "title": "Blocks"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source_crc32",
+     "blocks"
+    ],
+    "title": "FlowEditorDocument"
+   },
+   "FlowTextElement-Input": {
     "properties": {
      "id": {
       "type": "string",
@@ -9220,7 +9596,7 @@
       "default": "flow_text"
      },
      "props": {
-      "$ref": "#/components/schemas/FlowTextProps",
+      "$ref": "#/components/schemas/FlowTextProps-Input",
       "default": {
        "text": "",
        "format": "plain",
@@ -9273,7 +9649,123 @@
     ],
     "title": "FlowTextElement"
    },
-   "FlowTextProps": {
+   "FlowTextElement-Output": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "page_offset": {
+      "type": "integer",
+      "maximum": 9999.0,
+      "minimum": 0.0,
+      "title": "Page Offset",
+      "description": "Physical page offset within the source page; flow_text spans pages and ignores this field",
+      "default": 0
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "transform": {
+      "$ref": "#/components/schemas/Transform",
+      "default": {
+       "x": 0.0,
+       "y": 0.0,
+       "scale": 1.0,
+       "sx": 1.0,
+       "sy": 1.0,
+       "rotation": 0.0
+      }
+     },
+     "z": {
+      "type": "integer",
+      "title": "Z",
+      "default": 0
+     },
+     "locked": {
+      "type": "boolean",
+      "title": "Locked",
+      "default": false
+     },
+     "hidden": {
+      "type": "boolean",
+      "title": "Hidden",
+      "default": false
+     },
+     "pen": {
+      "type": "integer",
+      "title": "Pen",
+      "default": 1
+     },
+     "type": {
+      "type": "string",
+      "const": "flow_text",
+      "title": "Type",
+      "default": "flow_text"
+     },
+     "props": {
+      "$ref": "#/components/schemas/FlowTextProps-Output",
+      "default": {
+       "text": "",
+       "format": "plain",
+       "text_size": 1.0,
+       "char_space": 0.0,
+       "align": "L",
+       "paragraph": {
+        "left": 0.0,
+        "right": 0.0,
+        "spe_type": 0,
+        "spe_value": 0.0
+       },
+       "jitter": {
+        "baseLine": 1.0,
+        "chars": "，,.。",
+        "randomFirstPos": 0.0,
+        "randomFontSize": [
+         1.0,
+         1.0
+        ],
+        "randomRotate": [
+         0.0,
+         0.0
+        ],
+        "randomSpace": [
+         1.0,
+         1.0
+        ],
+        "randomXScale": [
+         1.0,
+         1.0
+        ],
+        "randomY": 0.0,
+        "randomYScale": [
+         1.0,
+         1.0
+        ],
+        "simple": 0.0,
+        "spaceWidthAdd": 0.0,
+        "tabWidthAdd": 0.0,
+        "widthAdd": 0.0
+       },
+       "missing_glyph": "box"
+      }
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "FlowTextElement"
+   },
+   "FlowTextProps-Input": {
     "properties": {
      "text": {
       "type": "string",
@@ -9283,12 +9775,33 @@
      "format": {
       "type": "string",
       "enum": [
+       "document_v2",
        "plain",
        "markdown",
        "html"
       ],
       "title": "Format",
       "default": "plain"
+     },
+     "document": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FlowDocumentV2"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "editor_document": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FlowEditorDocument-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "rich_style": {
       "anyOf": [
@@ -9435,16 +9948,195 @@
       ],
       "title": "Missing Glyph",
       "default": "box"
+     }
+    },
+    "additionalProperties": true,
+    "type": "object",
+    "title": "FlowTextProps"
+   },
+   "FlowTextProps-Output": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "title": "Text",
+      "default": ""
      },
-     "editor_document": {
+     "format": {
+      "type": "string",
+      "enum": [
+       "document_v2",
+       "plain",
+       "markdown",
+       "html"
+      ],
+      "title": "Format",
+      "default": "plain"
+     },
+     "document": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/FlowEditorDocument"
+        "$ref": "#/components/schemas/FlowDocumentV2"
        },
        {
         "type": "null"
        }
       ]
+     },
+     "editor_document": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FlowEditorDocument-Output"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "rich_style": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RichStyle"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "font_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Font Id"
+     },
+     "font_mix": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/FontMixEntry"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Font Mix"
+     },
+     "font_roles": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FontRoles"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "text_size": {
+      "type": "number",
+      "maximum": 10.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Text Size",
+      "description": "glyph scale relative to the ruled line height",
+      "default": 1.0
+     },
+     "char_space": {
+      "type": "number",
+      "title": "Char Space",
+      "description": "mm",
+      "default": 0.0
+     },
+     "align": {
+      "type": "string",
+      "enum": [
+       "L",
+       "C",
+       "R",
+       "D"
+      ],
+      "title": "Align",
+      "default": "L"
+     },
+     "paragraph": {
+      "$ref": "#/components/schemas/Paragraph",
+      "default": {
+       "spe_type": 0,
+       "spe_value": 0.0,
+       "left": 0.0,
+       "right": 0.0
+      }
+     },
+     "line_num": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 200.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line Num",
+      "description": "override paper ruling.line_num"
+     },
+     "jitter": {
+      "$ref": "#/components/schemas/Jitter",
+      "default": {
+       "randomY": 0.0,
+       "randomRotate": [
+        0.0,
+        0.0
+       ],
+       "randomFontSize": [
+        1.0,
+        1.0
+       ],
+       "randomSpace": [
+        1.0,
+        1.0
+       ],
+       "randomXScale": [
+        1.0,
+        1.0
+       ],
+       "randomYScale": [
+        1.0,
+        1.0
+       ],
+       "randomFirstPos": 0.0,
+       "simple": 0.0,
+       "widthAdd": 0.0,
+       "spaceWidthAdd": 0.0,
+       "tabWidthAdd": 0.0,
+       "baseLine": 1.0,
+       "chars": "，,.。"
+      }
+     },
+     "seed": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seed"
+     },
+     "missing_glyph": {
+      "type": "string",
+      "enum": [
+       "box",
+       "skip"
+      ],
+      "title": "Missing Glyph",
+      "default": "box"
      }
     },
     "additionalProperties": true,
@@ -10081,6 +10773,18 @@
     ],
     "title": "GcodeProps"
    },
+   "GlyphBatchRequest": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 20000,
+      "title": "Text",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "GlyphBatchRequest"
+   },
    "GlyphInfo": {
     "properties": {
      "cp": {
@@ -10095,6 +10799,47 @@
       "type": "number",
       "title": "W",
       "description": "advance/width in font units"
+     },
+     "x0": {
+      "type": "number",
+      "title": "X0",
+      "description": "minimum X coordinate in font units (unrounded)",
+      "default": 0.0
+     },
+     "x1": {
+      "type": "number",
+      "title": "X1",
+      "description": "maximum X coordinate in font units (unrounded)",
+      "default": 0.0
+     },
+     "y0": {
+      "type": "number",
+      "title": "Y0",
+      "description": "minimum Y coordinate in font units (unrounded)",
+      "default": 0.0
+     },
+     "y1": {
+      "type": "number",
+      "title": "Y1",
+      "description": "maximum Y coordinate in font units (unrounded)",
+      "default": 0.0
+     },
+     "advance": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Advance",
+      "description": "raw font-unit advance if defined on glyph (unrounded)"
+     },
+     "has_advance": {
+      "type": "boolean",
+      "title": "Has Advance",
+      "default": false
      },
      "path_d": {
       "type": "string",
@@ -10238,6 +10983,41 @@
      "job_active"
     ],
     "title": "Health"
+   },
+   "HrBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "hr",
+      "title": "Type",
+      "default": "hr"
+     },
+     "style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "blank",
+         "solid",
+         "dashed"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Style"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "HrBlockV2"
    },
    "ImageElement": {
     "properties": {
@@ -10778,6 +11558,29 @@
        }
       ]
      },
+     "batch_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Batch Id"
+     },
+     "seq": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seq"
+     },
      "start": {
       "type": "boolean",
       "title": "Start",
@@ -10979,6 +11782,11 @@
        }
       ],
       "title": "From Line"
+     },
+     "in_place": {
+      "type": "boolean",
+      "title": "In Place",
+      "default": false
      }
     },
     "type": "object",
@@ -11176,6 +11984,123 @@
     },
     "type": "object",
     "title": "JogRequest"
+   },
+   "LayoutBox": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "default": ""
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "x_mm": {
+      "type": "number",
+      "maximum": 2000.0,
+      "minimum": 0.0,
+      "title": "X Mm"
+     },
+     "y_mm": {
+      "type": "number",
+      "maximum": 2000.0,
+      "minimum": 0.0,
+      "title": "Y Mm"
+     },
+     "w_mm": {
+      "type": "number",
+      "maximum": 2000.0,
+      "exclusiveMinimum": 0.0,
+      "title": "W Mm"
+     },
+     "h_mm": {
+      "type": "number",
+      "maximum": 2000.0,
+      "exclusiveMinimum": 0.0,
+      "title": "H Mm"
+     },
+     "line_num": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 200.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line Num"
+     }
+    },
+    "type": "object",
+    "required": [
+     "x_mm",
+     "y_mm",
+     "w_mm",
+     "h_mm"
+    ],
+    "title": "LayoutBox"
+   },
+   "LineBreakInline": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "const": "lineBreak",
+      "title": "Type",
+      "default": "lineBreak"
+     }
+    },
+    "type": "object",
+    "title": "LineBreakInline"
+   },
+   "ListMeta": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "bullet",
+       "ordered"
+      ],
+      "title": "Kind"
+     },
+     "level": {
+      "type": "integer",
+      "maximum": 8.0,
+      "minimum": 0.0,
+      "title": "Level",
+      "default": 0
+     },
+     "listId": {
+      "type": "string",
+      "title": "Listid"
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "listId"
+    ],
+    "title": "ListMeta"
    },
    "LogData": {
     "properties": {
@@ -11552,6 +12477,99 @@
     "type": "object",
     "title": "Margins"
    },
+   "MathBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "math",
+      "title": "Type",
+      "default": "math"
+     },
+     "latex": {
+      "type": "string",
+      "title": "Latex",
+      "default": ""
+     },
+     "border": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "string",
+        "const": "box"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Border"
+     },
+     "align": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "L",
+         "C",
+         "R",
+         "D"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Align"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "MathBlockV2"
+   },
+   "MathInline": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "const": "math",
+      "title": "Type",
+      "default": "math"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "default": ""
+     },
+     "latex": {
+      "type": "string",
+      "title": "Latex",
+      "default": ""
+     },
+     "border": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "string",
+        "const": "box"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Border"
+     }
+    },
+    "type": "object",
+    "title": "MathInline"
+   },
    "MemInfo": {
     "properties": {
      "total": {
@@ -11759,7 +12777,7 @@
     "title": "OriginSpec",
     "description": "Where the machine origin (pen position at job start) sits on the page.\n\ncorner: 0 LeftUp, 1 RightUp, 2 LeftDown, 3 RightDown (AxesSettings.pos).\noffset_x_mm / offset_y_mm: distance of the origin from that corner,\nmeasured inward along the page edges (page mm); with anchor='content'\nthe corner is that of the drawing's bounding box instead of the paper.\nrevxy / x_rev / y_rev: machine axis mapping (AxesSettings).\nrotation: page rotation onto the machine (0/90/180/270).\nset_zero_at_start: None = profile default (settings.autoSetZero)."
    },
-   "Page": {
+   "Page-Input": {
     "properties": {
      "id": {
       "type": "string",
@@ -11805,7 +12823,7 @@
          "$ref": "#/components/schemas/TextElement"
         },
         {
-         "$ref": "#/components/schemas/FlowTextElement"
+         "$ref": "#/components/schemas/FlowTextElement-Input"
         },
         {
          "$ref": "#/components/schemas/ImageElement"
@@ -11827,7 +12845,95 @@
         "propertyName": "type",
         "mapping": {
          "dxf": "#/components/schemas/DxfElement",
-         "flow_text": "#/components/schemas/FlowTextElement",
+         "flow_text": "#/components/schemas/FlowTextElement-Input",
+         "gcode": "#/components/schemas/GcodeElement",
+         "image": "#/components/schemas/ImageElement",
+         "shape": "#/components/schemas/ShapeElement",
+         "svg": "#/components/schemas/SvgElement",
+         "text": "#/components/schemas/TextElement"
+        }
+       }
+      },
+      "type": "array",
+      "title": "Elements",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "Page"
+   },
+   "Page-Output": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "paper": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PaperRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "override of doc.paper"
+     },
+     "origin": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OriginSpec"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "override of the print origin"
+     },
+     "background": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PageBackground"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "reference background (never printed)"
+     },
+     "elements": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TextElement"
+        },
+        {
+         "$ref": "#/components/schemas/FlowTextElement-Output"
+        },
+        {
+         "$ref": "#/components/schemas/ImageElement"
+        },
+        {
+         "$ref": "#/components/schemas/SvgElement"
+        },
+        {
+         "$ref": "#/components/schemas/DxfElement"
+        },
+        {
+         "$ref": "#/components/schemas/ShapeElement"
+        },
+        {
+         "$ref": "#/components/schemas/GcodeElement"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "type",
+        "mapping": {
+         "dxf": "#/components/schemas/DxfElement",
+         "flow_text": "#/components/schemas/FlowTextElement-Output",
          "gcode": "#/components/schemas/GcodeElement",
          "image": "#/components/schemas/ImageElement",
          "shape": "#/components/schemas/ShapeElement",
@@ -11961,6 +13067,25 @@
     "title": "PageBackground",
     "description": "Reference background (scanned template / note sheet): shown in the studio and position\npreview only. NEVER rendered, drawn or exported to G-code/SVG/PDF; optional faint layer in PNG export."
    },
+   "PageBreakBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "pageBreak",
+      "title": "Type",
+      "default": "pageBreak"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "PageBreakBlockV2"
+   },
    "PageStats": {
     "properties": {
      "draw_mm": {
@@ -12083,6 +13208,13 @@
        "line_gap_offset": 0.0,
        "base_line": 1.0
       }
+     },
+     "layout_boxes": {
+      "items": {
+       "$ref": "#/components/schemas/LayoutBox"
+      },
+      "type": "array",
+      "title": "Layout Boxes"
      }
     },
     "type": "object",
@@ -12182,6 +13314,13 @@
        "base_line": 1.0
       }
      },
+     "layout_boxes": {
+      "items": {
+       "$ref": "#/components/schemas/LayoutBox"
+      },
+      "type": "array",
+      "title": "Layout Boxes"
+     },
      "id": {
       "type": "string",
       "title": "Id"
@@ -12243,6 +13382,202 @@
     },
     "type": "object",
     "title": "Paragraph"
+   },
+   "ParagraphBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "paragraph",
+      "title": "Type",
+      "default": "paragraph"
+     },
+     "style": {
+      "type": "string",
+      "enum": [
+       "normal",
+       "h1",
+       "h2",
+       "h3",
+       "h4",
+       "h5",
+       "h6"
+      ],
+      "title": "Style",
+      "default": "normal"
+     },
+     "align": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "L",
+         "C",
+         "R",
+         "D"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Align"
+     },
+     "list": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ListMeta"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "quoteDepth": {
+      "type": "integer",
+      "maximum": 8.0,
+      "minimum": 0.0,
+      "title": "Quotedepth",
+      "default": 0
+     },
+     "indent": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ParagraphIndent"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "spacing": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ParagraphSpacing"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "runs": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TextInline"
+        },
+        {
+         "$ref": "#/components/schemas/MathInline"
+        },
+        {
+         "$ref": "#/components/schemas/VariableInline"
+        },
+        {
+         "$ref": "#/components/schemas/LineBreakInline"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "type",
+        "mapping": {
+         "lineBreak": "#/components/schemas/LineBreakInline",
+         "math": "#/components/schemas/MathInline",
+         "text": "#/components/schemas/TextInline",
+         "variable": "#/components/schemas/VariableInline"
+        }
+       }
+      },
+      "type": "array",
+      "title": "Runs"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "ParagraphBlockV2"
+   },
+   "ParagraphIndent": {
+    "properties": {
+     "leftMm": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Leftmm"
+     },
+     "rightMm": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rightmm"
+     },
+     "firstLineMm": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Firstlinemm"
+     }
+    },
+    "type": "object",
+    "title": "ParagraphIndent"
+   },
+   "ParagraphSpacing": {
+    "properties": {
+     "beforeLines": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Beforelines"
+     },
+     "afterLines": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Afterlines"
+     },
+     "lineSpan": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 20.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Linespan"
+     }
+    },
+    "type": "object",
+    "title": "ParagraphSpacing"
    },
    "PenRequest": {
     "properties": {
@@ -13110,7 +14445,7 @@
       "title": "Rev"
      },
      "doc": {
-      "$ref": "#/components/schemas/ProjectDoc"
+      "$ref": "#/components/schemas/ProjectDoc-Output"
      },
      "created_at": {
       "type": "number",
@@ -13196,7 +14531,7 @@
      "doc": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/ProjectDoc"
+        "$ref": "#/components/schemas/ProjectDoc-Input"
        },
        {
         "type": "null"
@@ -13226,7 +14561,7 @@
     ],
     "title": "ProjectCreate"
    },
-   "ProjectDoc": {
+   "ProjectDoc-Input": {
     "properties": {
      "version": {
       "type": "integer",
@@ -13258,7 +14593,54 @@
      },
      "pages": {
       "items": {
-       "$ref": "#/components/schemas/Page"
+       "$ref": "#/components/schemas/Page-Input"
+      },
+      "type": "array",
+      "title": "Pages",
+      "default": [
+       {
+        "id": "p1",
+        "elements": []
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "title": "ProjectDoc"
+   },
+   "ProjectDoc-Output": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "title": "Version",
+      "default": 1
+     },
+     "name": {
+      "type": "string",
+      "title": "Name",
+      "default": ""
+     },
+     "variables": {
+      "items": {
+       "$ref": "#/components/schemas/Variable"
+      },
+      "type": "array",
+      "title": "Variables",
+      "default": []
+     },
+     "paper": {
+      "$ref": "#/components/schemas/PaperRef",
+      "default": {
+       "paper_id": "a4-normal"
+      }
+     },
+     "print": {
+      "$ref": "#/components/schemas/PrintOverrides",
+      "default": {}
+     },
+     "pages": {
+      "items": {
+       "$ref": "#/components/schemas/Page-Output"
       },
       "type": "array",
       "title": "Pages",
@@ -13411,7 +14793,7 @@
    "ProjectUpdate": {
     "properties": {
      "doc": {
-      "$ref": "#/components/schemas/ProjectDoc"
+      "$ref": "#/components/schemas/ProjectDoc-Input"
      },
      "rev": {
       "type": "integer",
@@ -13623,6 +15005,164 @@
     ],
     "title": "RenderExport"
    },
+   "RenderFragmentRequest": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "math",
+       "chart",
+       "svg"
+      ],
+      "title": "Kind"
+     },
+     "payload": {
+      "title": "Payload"
+     },
+     "em_mm": {
+      "type": "number",
+      "maximum": 500.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Em Mm",
+      "default": 8.0
+     },
+     "width_mm": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 2000.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Width Mm"
+     },
+     "height_mm": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 2000.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Height Mm"
+     },
+     "line_h_mm": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 200.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line H Mm"
+     },
+     "display": {
+      "type": "boolean",
+      "title": "Display",
+      "default": false
+     },
+     "border": {
+      "type": "boolean",
+      "title": "Border",
+      "default": false
+     },
+     "font_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Font Id"
+     },
+     "font_roles": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FontRoles"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "rich_style": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RichStyle"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "payload"
+    ],
+    "title": "RenderFragmentRequest",
+    "description": "Fast cached vector fragment render for math / chart / svg blocks."
+   },
+   "RenderFragmentResult": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "width_mm": {
+      "type": "number",
+      "title": "Width Mm"
+     },
+     "height_mm": {
+      "type": "number",
+      "title": "Height Mm"
+     },
+     "baseline_mm": {
+      "type": "number",
+      "title": "Baseline Mm"
+     },
+     "lines_used": {
+      "type": "integer",
+      "title": "Lines Used"
+     },
+     "paths": {
+      "items": {
+       "items": {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Paths",
+      "description": "polylines in mm, y-down, top-left at (0,0)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "width_mm",
+     "height_mm",
+     "baseline_mm",
+     "lines_used",
+     "paths"
+    ],
+    "title": "RenderFragmentResult"
+   },
    "RenderPage": {
     "properties": {
      "index": {
@@ -13771,7 +15311,7 @@
      "doc": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/ProjectDoc"
+        "$ref": "#/components/schemas/ProjectDoc-Input"
        },
        {
         "type": "null"
@@ -14035,6 +15575,7 @@
      "format": {
       "type": "string",
       "enum": [
+       "document_v2",
        "markdown",
        "html",
        "plain"
@@ -14043,7 +15584,18 @@
      },
      "content": {
       "type": "string",
-      "title": "Content"
+      "title": "Content",
+      "default": ""
+     },
+     "document": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FlowDocumentV2"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "title": {
       "anyOf": [
@@ -14067,8 +15619,7 @@
     },
     "type": "object",
     "required": [
-     "format",
-     "content"
+     "format"
     ],
     "title": "RichImportResult"
    },
@@ -14143,6 +15694,47 @@
     },
     "type": "object",
     "title": "Ruling"
+   },
+   "RunStyleOverride": {
+    "properties": {
+     "fontId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fontid"
+     },
+     "scale": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 10.0,
+        "exclusiveMinimum": 0.1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scale"
+     },
+     "charSpace": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Charspace"
+     }
+    },
+    "type": "object",
+    "title": "RunStyleOverride"
    },
    "SaveAsTemplate": {
     "properties": {
@@ -14414,6 +16006,43 @@
      "machine"
     ],
     "title": "Snapshot"
+   },
+   "SvgBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "svg",
+      "title": "Type",
+      "default": "svg"
+     },
+     "svg": {
+      "type": "string",
+      "title": "Svg",
+      "default": ""
+     },
+     "heightLines": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 50.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heightlines"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "SvgBlockV2"
    },
    "SvgElement": {
     "properties": {
@@ -14850,6 +16479,141 @@
     ],
     "title": "SystemInfo"
    },
+   "TableBlockV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "table",
+      "title": "Type",
+      "default": "table"
+     },
+     "border": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Border"
+     },
+     "borderEdges": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Borderedges"
+     },
+     "aligns": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "L",
+        "C",
+        "R",
+        "D"
+       ]
+      },
+      "type": "array",
+      "title": "Aligns"
+     },
+     "colWidths": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Colwidths"
+     },
+     "rows": {
+      "items": {
+       "$ref": "#/components/schemas/TableRowV2"
+      },
+      "type": "array",
+      "title": "Rows"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "TableBlockV2"
+   },
+   "TableCellV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "default": ""
+     },
+     "runs": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TextInline"
+        },
+        {
+         "$ref": "#/components/schemas/MathInline"
+        },
+        {
+         "$ref": "#/components/schemas/VariableInline"
+        },
+        {
+         "$ref": "#/components/schemas/LineBreakInline"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "type",
+        "mapping": {
+         "lineBreak": "#/components/schemas/LineBreakInline",
+         "math": "#/components/schemas/MathInline",
+         "text": "#/components/schemas/TextInline",
+         "variable": "#/components/schemas/VariableInline"
+        }
+       }
+      },
+      "type": "array",
+      "title": "Runs"
+     },
+     "align": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "L",
+         "C",
+         "R",
+         "D"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Align"
+     }
+    },
+    "type": "object",
+    "title": "TableCellV2"
+   },
    "TableImportResult": {
     "properties": {
      "file": {
@@ -14869,6 +16633,29 @@
      "sheets"
     ],
     "title": "TableImportResult"
+   },
+   "TableRowV2": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "default": ""
+     },
+     "isHeader": {
+      "type": "boolean",
+      "title": "Isheader",
+      "default": false
+     },
+     "cells": {
+      "items": {
+       "$ref": "#/components/schemas/TableCellV2"
+      },
+      "type": "array",
+      "title": "Cells"
+     }
+    },
+    "type": "object",
+    "title": "TableRowV2"
    },
    "Task": {
     "properties": {
@@ -15932,6 +17719,137 @@
     ],
     "title": "TextImportResult"
    },
+   "TextInline": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "const": "text",
+      "title": "Type",
+      "default": "text"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text",
+      "default": ""
+     },
+     "marks": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TextMarks"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "style": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunStyleOverride"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "title": "TextInline"
+   },
+   "TextMarks": {
+    "properties": {
+     "bold": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bold"
+     },
+     "italic": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Italic"
+     },
+     "underline": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Underline"
+     },
+     "strike": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Strike"
+     },
+     "code": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Code"
+     },
+     "sup": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sup"
+     },
+     "sub": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sub"
+     },
+     "link": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Link"
+     }
+    },
+    "type": "object",
+    "title": "TextMarks"
+   },
    "TextProps": {
     "properties": {
      "text": {
@@ -16268,6 +18186,36 @@
      "name"
     ],
     "title": "Variable"
+   },
+   "VariableInline": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "const": "variable",
+      "title": "Type",
+      "default": "variable"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "fallback": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fallback"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "VariableInline"
    },
    "VectorImportResult": {
     "properties": {

@@ -336,16 +336,24 @@ def test_import_document_endpoint(client):
                     files={'file': ('demo.docx', docx_bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')})
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d['format'] == 'html'
+    assert d['format'] == 'document_v2'
+    assert d['document']['version'] == 2
+    blocks = d['document']['blocks']
+    assert blocks[0]['style'] == 'h1' and blocks[0]['runs'][0]['text'] == 'Word标题'
+    assert blocks[1]['runs'][0]['text'] == '粗体正文' and blocks[1]['runs'][0]['marks']['bold'] is True
+    assert blocks[1]['runs'][1]['type'] == 'math' and blocks[1]['runs'][1]['latex'] == r'\frac{a}{b}'
+    assert blocks[2]['type'] == 'table' and len(blocks[2]['rows']) == 2
     assert 'Word标题' in d['content']
-    assert '<strong>粗体正文</strong>' in d['content']
-    assert r'\frac{a}{b}' in d['content']
-    assert '<table>' in d['content']
 
     r2 = client.post('/api/v1/import/document',
                      files={'file': ('notes.md', '# Hello\n\n$x^2$'.encode('utf-8'), 'text/markdown')})
-    assert r2.status_code == 200
-    assert r2.json()['format'] == 'markdown'
+    assert r2.status_code == 200, r2.text
+    d2 = r2.json()
+    assert d2['format'] == 'document_v2'
+    assert d2['document']['version'] == 2
+    assert d2['document']['blocks'][0]['style'] == 'h1'
+    assert d2['document']['blocks'][1]['runs'][0]['type'] == 'math'
+    assert d2['document']['blocks'][1]['runs'][0]['latex'] == 'x^2'
 
 
 def _make_fake_res(ascender=False):

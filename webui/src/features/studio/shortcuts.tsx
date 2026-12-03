@@ -20,8 +20,12 @@ const G = '创作台'
 function layerOpen() {
   return !!document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"], [role="menu"][data-state="open"], [data-radix-popper-content-wrapper]')
 }
+function isInkImeFocused() {
+  const active = document.activeElement as HTMLElement | null
+  return !!active?.matches?.('[data-ink-ime="true"], [data-ime-bridge="true"]')
+}
 function canvasFocused() {
-  return !!document.activeElement?.closest('[data-studio-canvas]')
+  return !!document.activeElement?.closest('[data-studio-canvas]') && !isInkImeFocused()
 }
 
 function zoomBy(f: number | 'reset') {
@@ -42,8 +46,8 @@ export function announce(msg: string) {
 export function StudioShortcuts({ cmd }: { cmd: StudioCommands }) {
   const pagination = usePagination(useStudio((s) => s.doc))
   const st = useStudio
-  const hasSel = () => st.getState().selection.length > 0 && !layerOpen()
-  const free = () => !layerOpen()
+  const hasSel = () => st.getState().selection.length > 0 && !layerOpen() && !isInkImeFocused()
+  const free = () => !layerOpen() && !isInkImeFocused()
   useShortcut('mod+enter', cmd.preview, { id: 'studio.preview', description: '立即预览（笔顺）', group: G })
   useShortcut('mod+p', cmd.openPrint, { id: 'studio.print', description: '打印设置', group: G, allowInEditable: true })
   useShortcut('mod+shift+e', cmd.openExport, { id: 'studio.export', description: '导出', group: G })
@@ -107,6 +111,7 @@ export function StudioShortcuts({ cmd }: { cmd: StudioCommands }) {
       const s = st.getState()
       if (s.focusedTextId) {
         s.setFocusedTextId(null)
+        s.setTextSelection(null, null)
         ;(document.activeElement as HTMLElement | null)?.blur?.()
         ;(document.querySelector('[data-studio-canvas]') as HTMLElement | null)?.focus({ preventScroll: true })
         return
@@ -119,7 +124,7 @@ export function StudioShortcuts({ cmd }: { cmd: StudioCommands }) {
       if (job && isJobActive(job) && job.status === 'running') return void confirmStopJob(job)
       return false
     },
-    { id: 'studio.esc', hidden: true, when: free, allowInEditable: true },
+    { id: 'studio.esc', hidden: true, when: () => !layerOpen(), allowInEditable: true },
   )
   useShortcut(
     'tab',

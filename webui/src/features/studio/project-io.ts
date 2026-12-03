@@ -4,8 +4,10 @@ import { api, errorMessage, isApiError } from '@/api/client'
 import { qk, queryClient } from '@/api/query'
 import type { Project, ProjectDoc } from '@/api/studio'
 import { toast } from '@/lib/toast'
-import { emptyDoc } from './model'
+import { emptyDoc, upgradeLegacyProjectDoc } from './model'
 import { useStudio } from './store'
+
+export { upgradeLegacyProjectDoc }
 
 export const LAST_KEY = 'penplot.studio.last'
 
@@ -63,7 +65,7 @@ export async function reloadFromServer() {
   const s = useStudio.getState()
   if (!s.project) return
   const latest = await api.get<Project>(`/projects/${s.project.id}`)
-  useStudio.getState().load(latest)
+  useStudio.getState().load({ ...latest, doc: upgradeLegacyProjectDoc(latest.doc) })
 }
 
 /** Autosave 1.5 s after the last change (and retry offline saves every 10 s). */

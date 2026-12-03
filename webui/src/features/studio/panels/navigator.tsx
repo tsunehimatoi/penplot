@@ -11,8 +11,11 @@ import { cn } from '@/lib/cn'
 import { confirm } from '@/lib/confirm'
 import { addPage, deletePage, duplicatePage, moveToIndex, movePage, papersCache, toggleHidden, toggleLock } from '../actions'
 import { patchBackground } from '../background'
-import { svgTransform } from '../geometry'
-import { elementOnPage, elementName, pagePaperRef, paperDims, resolvePaper, sortedByZ } from '../model'
+import { useFragmentCache } from '../engine/fragment-cache'
+import { layoutFlowDocV2, layoutFreeTextStrokes, resolveFlowDocV2 } from '../engine/stroke-layout'
+import { scaleOf, svgTransform } from '../geometry'
+import { useGlyphCache } from '../glyph-cache'
+import { elementOnPage, elementName, pagePaperRef, paperDims, resolvePaper, sortedByZ, variableValues } from '../model'
 import { usePagination } from '../pagination'
 import { RenderProgress } from '../render-progress'
 import { useElementPreview } from '../text-preview'
@@ -21,19 +24,105 @@ import { studio, useStudio } from '../store'
 export const TYPE_ICON: Record<ElementType, typeof Type> = { text: Type, flow_text: ScrollText, image: ImageIcon, svg: PenTool, dxf: PenTool, shape: Shapes, gcode: FileCode2 }
 
 function ThumbEl({ el, paper, sub }: { el: Element; paper: PaperBase; sub: number }) {
-  const { d } = useElementPreview(el, paper, sub)
-  if (!d || el.hidden) return null
+  const { d, isText } = useElementPreview(el, paper, sub, { needSvgD: false })
+  if (isText || !d || el.hidden) return null
   return <path d={d} transform={svgTransform(el.transform)} fill="none" stroke="rgb(var(--ink))" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
 }
 
+/** Throttled Canvas2D thumbnail for text/flow_text elements so typing never blocks on thumbnail SVG re-parsing. */
+function ThumbTextCanvas({ page, paper, sub, widthPx, heightPx, scale }: {
+  page: DocPage
+  paper: PaperBase
+  sub: number
+  widthPx: number
+  heightPx: number
+  scale: number
+}) {
+  const canvasRef = React.useRef<HTMLCanvasElement>(null)
+  const doc = useStudio((s) => s.doc)
+  const glyphVersion = useGlyphCache((s) => s.version)
+  const fragmentVersion = useFragmentCache((s) => s.version)
+
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const dpr = window.devicePixelRatio || 1
+      const W = Math.max(1, Math.round(widthPx * dpr))
+      const H = Math.max(1, Math.round(heightPx * dpr))
+      if (canvas.width !== W || canvas.height !== H) {
+        canvas.width = W
+        canvas.height = H
+      }
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, W, H)
+
+      const rawInk = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()
+      const inkColor = rawInk ? `rgb(${rawInk.split(/\s+/).join(', ')})` : 'rgb(28, 28, 30)'
+      const vars = doc ? variableValues(doc) : {}
+      const textEls = sortedByZ(page.elements).filter(
+        (e): e is Extract<Element, { type: 'flow_text' | 'text' }> =>
+          !e.hidden && (e.type === 'flow_text' || e.type === 'text') && elementOnPage(e, sub),
+      )
+
+      for (const el of textEls) {
+        const layout =
+          el.type === 'flow_text'
+            ? layoutFlowDocV2(el, resolveFlowDocV2(el), paper, vars)
+            : layoutFreeTextStrokes(el, vars)
+        const sp = el.type === 'flow_text' ? layout.pages[sub] : layout.pages[0]
+        if (!sp || sp.lines.length === 0) continue
+
+        const { sx: sxScale, sy: syScale } = scaleOf(el.transform)
+        const rotDeg = el.transform.rotation || 0
+        ctx.save()
+        ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0)
+        ctx.translate(el.transform.x, el.transform.y)
+        if (rotDeg) ctx.rotate((rotDeg * Math.PI) / 180)
+        if (sxScale !== 1 || syScale !== 1) ctx.scale(sxScale, syScale)
+        ctx.strokeStyle = inkColor
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        ctx.lineWidth = Math.max(0.7, 0.35 * scale) / (scale * Math.max(0.01, Math.sqrt(Math.abs(sxScale * syScale))))
+
+        for (const line of sp.lines) {
+          ctx.save()
+          ctx.translate(line.xMm, line.yMm)
+          if (line.path2d) ctx.stroke(line.path2d)
+          if (line.dashedPath2d) ctx.stroke(line.dashedPath2d)
+          ctx.restore()
+        }
+        ctx.restore()
+      }
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [page, paper, sub, widthPx, heightPx, scale, doc, glyphVersion, fragmentVersion])
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 block"
+      style={{ width: widthPx, height: heightPx }}
+    />
+  )
+}
+
 export const PageThumb = React.memo(function PageThumb({ page, paper, sub = 0, size = 72 }: { page: DocPage; paper: PaperBase; sub?: number; size?: number }) {
-  const { ref, visible } = useInView<SVGSVGElement>()
+  const { ref, visible } = useInView<HTMLDivElement>()
   const { w, h } = paperDims(paper)
   const k = size / Math.max(w, h)
+  const widthPx = w * k
+  const heightPx = h * k
   return (
-    <svg ref={ref} width={w * k} height={h * k} viewBox={`0 0 ${w} ${h}`} className="block bg-canvas-paper shadow-paper" aria-hidden>
-      {visible && sortedByZ(page.elements).map((e) => (!elementOnPage(e, sub) || e.hidden ? null : <ThumbEl key={e.id} el={e} paper={paper} sub={sub} />))}
-    </svg>
+    <div ref={ref} className="relative bg-canvas-paper shadow-paper" style={{ width: widthPx, height: heightPx }} aria-hidden>
+      <svg width={widthPx} height={heightPx} viewBox={`0 0 ${w} ${h}`} className="block">
+        {visible && sortedByZ(page.elements).map((e) => (!elementOnPage(e, sub) || e.hidden || e.type === 'flow_text' || e.type === 'text' ? null : <ThumbEl key={e.id} el={e} paper={paper} sub={sub} />))}
+      </svg>
+      {visible ? <ThumbTextCanvas page={page} paper={paper} sub={sub} widthPx={widthPx} heightPx={heightPx} scale={k} /> : null}
+    </div>
   )
 })
 

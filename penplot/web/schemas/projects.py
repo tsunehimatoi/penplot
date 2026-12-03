@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import Field
 
+from ...doc_schema import FlowDocumentV2
 from .common import Margins, Model, OpenModel, OriginSpec, PrintOverrides
 
 
@@ -138,7 +139,8 @@ class FlowEditorDocument(Model):
 
 class FlowTextProps(OpenModel):
     text: str = ''
-    format: Literal['plain', 'markdown', 'html'] = 'plain'
+    format: Literal['document_v2', 'plain', 'markdown', 'html'] = 'plain'
+    document: Optional[FlowDocumentV2] = None
     editor_document: Optional[FlowEditorDocument] = None
     rich_style: Optional[RichStyle] = None
     font_id: Optional[str] = None
@@ -483,6 +485,7 @@ class ElementPreviewPage(Model):
 class EditorLayoutPosition(Model):
     """Element-local position on a physical continuation page, in millimetres."""
     blockIdx: int
+    blockId: Optional[str] = None
     page: int
     boxIdx: int
     x: float
@@ -501,6 +504,32 @@ class EditorLayoutLine(EditorLayoutPosition):
     startCharIdx: int
     endCharIdx: int
     endX: float
+    lineIndex: Optional[int] = None
+    baselineY: Optional[float] = None
+
+
+class RenderFragmentRequest(Model):
+    """Fast cached vector fragment render for math / chart / svg blocks."""
+    kind: Literal['math', 'chart', 'svg']
+    payload: Any
+    em_mm: float = Field(8.0, gt=0, le=500)
+    width_mm: Optional[float] = Field(None, gt=0, le=2000)
+    height_mm: Optional[float] = Field(None, gt=0, le=2000)
+    line_h_mm: Optional[float] = Field(None, gt=0, le=200)
+    display: bool = False
+    border: bool = False
+    font_id: Optional[str] = None
+    font_roles: Optional[FontRoles] = None
+    rich_style: Optional[RichStyle] = None
+
+
+class RenderFragmentResult(Model):
+    key: str
+    width_mm: float
+    height_mm: float
+    baseline_mm: float
+    lines_used: int
+    paths: list[list[list[float]]] = Field(description='polylines in mm, y-down, top-left at (0,0)')
 
 
 class EditorLayout(Model):

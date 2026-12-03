@@ -7,7 +7,7 @@ text layout, G-code generation, image-to-path (edge / skeleton / halftone),
 preview, and serial machine control on Linux.
 """
 
-__version__ = '0.5.2'
+__version__ = '0.5.3'
 
 from .settings import (Settings, GrblSettings, MarlinSettings, EbbSettings,
                        KatSettings, AdvancedSettings, AxesSettings, MachineConfig)

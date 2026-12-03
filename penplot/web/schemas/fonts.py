@@ -56,7 +56,11 @@ class GlyphInfo(Model):
     cp: int
     char: str
     w: float = Field(description='advance/width in font units')
-    x0: float = Field(0.0, description='minimum X coordinate in font units')
+    x0: float = Field(0.0, description='minimum X coordinate in font units (unrounded)')
+    x1: float = Field(0.0, description='maximum X coordinate in font units (unrounded)')
+    y0: float = Field(0.0, description='minimum Y coordinate in font units (unrounded)')
+    y1: float = Field(0.0, description='maximum Y coordinate in font units (unrounded)')
+    advance: Optional[float] = Field(None, description='raw font-unit advance if defined on glyph (unrounded)')
     has_advance: bool = False
     path_d: str = Field(description='SVG path data in font units (y down, baseline 0)')
 

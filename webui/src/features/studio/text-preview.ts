@@ -1,32 +1,70 @@
 import { useMemo } from 'react'
 import type { Element, PaperBase } from '@/api/studio'
-import { needsBackendRich, resolveTextRender } from './client-stroke-layout'
+import { useFragmentCache } from './engine/fragment-cache'
+import {
+  layoutFlowDocV2,
+  layoutFreeTextStrokes,
+  resolveFlowDocV2,
+  strokePageToSvgD,
+  type StrokeLayoutPage,
+  type StrokeLayoutResult,
+} from './engine/stroke-layout'
 import { renderedElementPage, useElementRender } from './element-render'
 import { useGlyphCache } from './glyph-cache'
 import { variableValues } from './model'
 import { useStudio } from './store'
 
-/** Use the same page paths in the canvas and navigator. Keep edits responsive while a render is pending. */
-export function useElementPreview(el: Element, paper: PaperBase, sub: number) {
-  const { r, stale } = useElementRender(el)
+/**
+ * Unified element preview hook.
+ * - Text (`flow_text` / `text`): 100% client-side incremental `StrokeLayoutResult` (`Path2D`s),
+ *   zero backend swap/flicker. Pass `needSvgD: false` (default for Canvas2D) to skip SVG string
+ *   serialization completely.
+ * - Non-text (`image`, `svg`, `dxf`, `shape`, `gcode`): backend element render cache.
+ */
+export function useElementPreview(
+  el: Element,
+  paper: PaperBase,
+  sub: number,
+  opts?: { needSvgD?: boolean },
+) {
   const isText = el.type === 'flow_text' || el.type === 'text'
-  const doc = useStudio((s) => isText ? s.doc : null)
-  const editing = useStudio((s) => isText && s.focusedTextId === el.id)
-  const glyphVersion = useGlyphCache((s) => isText ? s.version : 0)
+  const { r, stale } = useElementRender(el)
+  const doc = useStudio((s) => (isText ? s.doc : null))
+  const glyphVersion = useGlyphCache((s) => (isText ? s.version : 0))
+  const fragmentVersion = useFragmentCache((s) => (el.type === 'flow_text' ? s.version : 0))
+  const needSvgD = opts?.needSvgD ?? false
 
   return useMemo(() => {
-    const exact = renderedElementPage(el, sub, r)
-    if (!isText) return { d: exact?.d, bbox: exact?.bbox, r, stale, isText }
-    const vars = doc ? variableValues(doc) : {}
-    const rich = needsBackendRich(el, vars)
-    if (r?.status === 'ok' && !stale && (!editing || rich)) {
-      return { d: exact?.d, bbox: exact?.bbox, r, stale: false, isText }
+    if (!isText) {
+      const exact = renderedElementPage(el, sub, r)
+      return {
+        d: exact?.d,
+        bbox: exact?.bbox ?? null,
+        page: undefined as StrokeLayoutPage | undefined,
+        layout: undefined as StrokeLayoutResult | undefined,
+        r,
+        stale,
+        isText: false,
+      }
     }
-    if (rich && exact?.d && (r?.status === 'pending' || (r?.status === 'ok' && stale))) {
-      return { d: exact.d, bbox: exact.bbox, r, stale, isText }
-    }
+
     void glyphVersion
-    const client = resolveTextRender(el, paper, vars, sub)
-    return { d: client.d, bbox: client.bbox, r: rich ? r : undefined, stale: false, isText }
-  }, [el, paper, sub, r, stale, isText, doc, editing, glyphVersion])
+    void fragmentVersion
+    const vars = doc ? variableValues(doc) : {}
+    const layout =
+      el.type === 'flow_text'
+        ? layoutFlowDocV2(el, resolveFlowDocV2(el), paper, vars)
+        : layoutFreeTextStrokes(el, vars)
+    const page = el.type === 'flow_text' ? layout.pages[sub] : layout.pages[0]
+
+    return {
+      d: needSvgD ? strokePageToSvgD(page) : undefined,
+      bbox: page?.bbox ?? null,
+      page,
+      layout,
+      r: undefined,
+      stale: false,
+      isText: true,
+    }
+  }, [el, paper, sub, r, stale, isText, doc, glyphVersion, fragmentVersion, needSvgD])
 }

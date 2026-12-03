@@ -22,10 +22,11 @@ import { useBreakpoint } from '@/lib/media'
 import { toast } from '@/lib/toast'
 import { addFiles, defaultFontId, lastKeys, setFallbackFont } from './actions'
 import { Canvas } from './canvas/canvas'
-import { needsBackendRich, substituteVars } from './client-stroke-layout'
+import { docV2ExtractChars } from './doc/convert'
+import { resolveFlowDocV2, substituteVars } from './engine/stroke-layout'
 import { useActiveProfile, useAppSettings, useFontCoverage, useFonts, usePapers } from './data'
 import { errText } from './ext'
-import { ensureElementGlyphs } from './glyph-cache'
+import { ensureCharsForRoles, useGlyphCache } from './glyph-cache'
 import { onImport, takeImports } from './import-queue'
 import { Inspector } from './inspector/inspector'
 import { TextContent, TextStyle } from './inspector/text'
@@ -185,7 +186,7 @@ function Editor() {
   const version = useStudio((s) => s.version)
   const bgAlign = useStudio((s) => s.bgAlign && !!s.doc?.pages[s.view.page]?.background)
   const papers = usePapers()
-  useFonts()
+  const fonts = useFonts()
   const settings = useAppSettings()
   const cjk = useFontCoverage('尊敬的客户您好此致敬礼我们谢谢年月日', !settings.data?.default_font)
   React.useEffect(() => {
@@ -224,39 +225,46 @@ function Editor() {
   const originOverridden = !!(page.origin ?? doc.print?.origin)
   const workArea = hasTravel(profile?.doc.work_area) ? profile!.doc.work_area! : null
   const vars = React.useMemo(() => variableValues(doc), [doc])
-  const focusedTextId = useStudio((s) => s.focusedTextId)
 
-  // element-local renders (keys computed synchronously so the canvas can read them this render)
-  // Ordinary text uses instant client paths during editing. The settled preview uses print geometry.
+  // Element-local backend renders are only needed for non-text elements (image/svg/dxf/shape/gcode).
+  // Text (`flow_text` & `text`) renders 100% natively on Canvas2D via `layoutFlowDocV2` + `fragment-cache`,
+  // eliminating split rendering, blur-swap flicker, and backend round-trip stalls while typing.
   const items = React.useMemo(() => {
     const out: RenderItem[] = []
     for (const p of doc.pages) {
       const ref = pagePaperRef(doc, p)
       const pp = resolvePaper(ref, papers.data)
       for (const el of p.elements) {
+        if (el.type === 'flow_text' || el.type === 'text') continue
         const key = elementKey(el, pp, vars)
         lastKeys.set(el.id, key)
-        if ((el.type === 'flow_text' || el.type === 'text') && el.id === focusedTextId && !needsBackendRich(el, vars)) continue
         out.push({ key, el, paper: ref })
       }
     }
     return out
-  }, [doc, papers.data, vars, focusedTextId])
+  }, [doc, papers.data, vars])
   React.useEffect(() => {
     if (papers.data) requestElements(project.id, items, vars)
   }, [items, project.id, vars, papers.data])
-  // Incrementally prefetch missing glyphs for all visible text/flow_text elements
+  // Incrementally prefetch missing glyphs with role-aware routing for all visible text/flow_text elements.
+  // Wait for `fonts.data` so missing template fonts (e.g. `open-wenkai-stroke`) resolve cleanly to an
+  // installed fallback without emitting spurious 404 requests.
   React.useEffect(() => {
+    if (!fonts.data) return
+    useGlyphCache.getState().bump()
     for (const p of doc.pages) {
       for (const el of p.elements) {
         if (el.hidden) continue
-        if (el.type === 'flow_text' || el.type === 'text') {
+        if (el.type === 'flow_text') {
+          const chars = docV2ExtractChars(resolveFlowDocV2(el), vars)
+          ensureCharsForRoles(chars, el.props.font_id, el.props.font_roles, el.props.font_mix)
+        } else if (el.type === 'text') {
           const text = substituteVars(el.props.text ?? '', vars)
-          ensureElementGlyphs(text, el.props.font_id, el.props.font_roles, el.props.font_mix)
+          ensureCharsForRoles(text, el.props.font_id, el.props.font_roles, el.props.font_mix)
         }
       }
     }
-  }, [doc, vars])
+  }, [doc, vars, fonts.data])
   // Never auto-run slow /render during editing; only compute page G-code on demand when stroke animation is toggled on.
   React.useEffect(() => {
     if (!animate || !papers.data) return

@@ -10,15 +10,15 @@ import type { Task, TaskRef } from './types'
 
 type S = components['schemas']
 
-export type ProjectDoc = S['ProjectDoc']
+export type ProjectDoc = S['ProjectDoc-Input']
 export type Project = S['Project']
 export type ProjectSummary = S['ProjectSummary']
 export type ProjectImportResult = S['ProjectImportResult']
-export type DocPage = S['Page']
+export type DocPage = S['Page-Input']
 export type Element = DocPage['elements'][number]
 export type ElementType = Element['type']
 export type TextElement = S['TextElement']
-export type FlowTextElement = S['FlowTextElement']
+export type FlowTextElement = S['FlowTextElement-Input']
 export type ImageElement = S['ImageElement']
 export type SvgElement = S['SvgElement']
 export type DxfElement = S['DxfElement']

@@ -4,8 +4,8 @@
  */
 import { create } from 'zustand'
 import type { DocPage, Element, Project, ProjectDoc } from '@/api/studio'
-import { buildEditorDocument } from './editor-document'
-import { elementOnPage, clone, normalizeZ } from './model'
+import type { DocSelection, FlowDocumentV2 } from './doc'
+import { elementOnPage, clone, normalizeZ, upgradeLegacyProjectDoc } from './model'
 
 export type Tool = 'select' | 'hand' | 'text' | 'rect' | 'ellipse' | 'line'
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict' | 'offline'
@@ -44,10 +44,22 @@ export interface PageView {
   sub: number
 }
 
+export interface TextSelectionState {
+  elId: string
+  selection: DocSelection
+}
+
+export interface PendingCaretRestore {
+  elId: string
+  selection: DocSelection
+  token: number
+}
+
 interface Hist {
   doc: ProjectDoc
   selection: string[]
   view: PageView
+  textSelection?: TextSelectionState | null
 }
 
 export interface StudioState {
@@ -77,6 +89,10 @@ export interface StudioState {
   editTextOf: string | null
   /** Element id of the text/flow_text box that currently holds input focus (shows floating format toolbar). */
   focusedTextId: string | null
+  /** Active structured selection inside the focused FlowDocumentV2 element. */
+  textSelection: TextSelectionState | null
+  /** One-shot caret restore trigger fired after undo/redo so the canvas editor syncs caret & IME. */
+  pendingCaretRestore: PendingCaretRestore | null
 
   load: (p: Project) => void
   close: () => void
@@ -86,6 +102,11 @@ export interface StudioState {
 
   /** Apply an edit. `coalesce`: merge with the previous edit of the same key within 1 s (typing). `record:false` = no history entry (drag move after a checkpoint). */
   edit: (fn: (doc: ProjectDoc) => ProjectDoc | void, opts?: { coalesce?: string; record?: boolean; clone?: boolean; remote?: boolean }) => void
+  /**
+   * High-frequency structural-sharing update for a `flow_text` element's FlowDocumentV2.
+   * NEVER runs `structuredClone(doc)` — only clones the target page/element references and stores `{ doc, selection }` snapshots.
+   */
+  editFlowDocument: (id: string, nextDoc: FlowDocumentV2, nextSelection: DocSelection, coalesce?: string) => void
   checkpoint: () => void
   undo: () => void
   redo: () => void
@@ -106,6 +127,8 @@ export interface StudioState {
   setAnimate: (b: boolean) => void
   setEditText: (id: string | null) => void
   setFocusedTextId: (id: string | null) => void
+  setTextSelection: (elId: string | null, selection: DocSelection | null) => void
+  clearPendingCaretRestore: () => void
   /** 对齐背景 mode: the page background becomes the only editable object on the canvas. */
   bgAlign: boolean
   setBgAlign: (b: boolean) => void
@@ -156,6 +179,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   animate: false,
   editTextOf: null,
   focusedTextId: null,
+  textSelection: null,
+  pendingCaretRestore: null,
   placement: { dx: 0, dy: 0 },
   dragging: [],
   setPlacement: (p) => {
@@ -173,7 +198,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   load: (p) =>
     set({
       project: { id: p.id, name: p.name, rev: p.rev, is_template: p.is_template, updated_at: p.updated_at },
-      doc: p.doc,
+      doc: upgradeLegacyProjectDoc(p.doc),
       version: 1,
       savedVersion: 1,
       saveState: 'saved',
@@ -187,10 +212,15 @@ export const useStudio = create<StudioState>((set, get) => ({
       placement: loadPlacement(p.id),
       editTextOf: null,
       focusedTextId: null,
+      textSelection: null,
+      pendingCaretRestore: null,
       bgAlign: false,
       bgCalib: null,
     }),
-  close: () => set({ project: null, doc: null, past: [], future: [], selection: [], editTextOf: null, focusedTextId: null }),
+  close: () => set({
+    project: null, doc: null, past: [], future: [], selection: [],
+    editTextOf: null, focusedTextId: null, textSelection: null, pendingCaretRestore: null,
+  }),
   setProjectMeta: (p) => {
     const cur = get().project
     if (cur) set({ project: { ...cur, ...p } })
@@ -208,7 +238,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   setSaveState: (s, err = null) => set({ saveState: s, saveError: err }),
 
   edit: (fn, opts = {}) => {
-    const { doc, past, lastCoalesce, selection, view } = get()
+    const { doc, past, lastCoalesce, selection, view, textSelection } = get()
     if (!doc) return
     if (get().readOnly && !opts.remote) return
     const draft = opts.clone === false ? doc : clone(doc)
@@ -220,43 +250,96 @@ export const useStudio = create<StudioState>((set, get) => ({
       doc: out,
       version: get().version + 1,
       saveState: 'dirty',
-      past: record ? [...past.slice(-MAX_HISTORY + 1), { doc, selection, view }] : past,
+      past: record ? [...past.slice(-MAX_HISTORY + 1), { doc, selection, view, textSelection }] : past,
       future: opts.record === false ? get().future : [],
       lastCoalesce: opts.coalesce ? { key: opts.coalesce, at: now } : null,
     })
   },
+  editFlowDocument: (id, nextDoc, nextSelection, coalesce) => {
+    const { doc, past, lastCoalesce, selection, view, textSelection } = get()
+    if (!doc || get().readOnly) return
+
+    let pageIdx = view.page
+    let elIdx = doc.pages[pageIdx]?.elements.findIndex((e) => e.id === id) ?? -1
+    if (elIdx < 0) {
+      pageIdx = doc.pages.findIndex((p) => p.elements.some((e) => e.id === id))
+      if (pageIdx < 0) return
+      elIdx = doc.pages[pageIdx].elements.findIndex((e) => e.id === id)
+    }
+    const target = doc.pages[pageIdx].elements[elIdx]
+    if (!target || target.type !== 'flow_text') return
+
+    // Structural sharing only — never structuredClone(doc) on text edits!
+    const nextEl: Element = {
+      ...target,
+      props: {
+        ...target.props,
+        format: 'document_v2',
+        document: nextDoc,
+        text: '',
+        editor_document: null,
+      },
+    }
+    const nextElements = doc.pages[pageIdx].elements.slice()
+    nextElements[elIdx] = nextEl
+    const nextPages = doc.pages.slice()
+    nextPages[pageIdx] = { ...doc.pages[pageIdx], elements: nextElements }
+    const out: ProjectDoc = { ...doc, pages: nextPages }
+
+    const now = Date.now()
+    const coalesceKey = coalesce ? `${id}.${coalesce}` : undefined
+    const coalesced = !!coalesceKey && lastCoalesce?.key === coalesceKey && now - lastCoalesce.at < 1000
+    const record = !coalesced
+    const nextTextSel: TextSelectionState = { elId: id, selection: nextSelection }
+
+    set({
+      doc: out,
+      version: get().version + 1,
+      saveState: 'dirty',
+      past: record ? [...past.slice(-MAX_HISTORY + 1), { doc, selection, view, textSelection }] : past,
+      future: [],
+      lastCoalesce: coalesceKey ? { key: coalesceKey, at: now } : null,
+      textSelection: nextTextSel,
+    })
+  },
   checkpoint: () => {
-    const { doc, past, selection, view } = get()
+    const { doc, past, selection, view, textSelection } = get()
     if (!doc) return
-    set({ past: [...past.slice(-MAX_HISTORY + 1), { doc, selection, view }], future: [], lastCoalesce: null })
+    set({ past: [...past.slice(-MAX_HISTORY + 1), { doc, selection, view, textSelection }], future: [], lastCoalesce: null })
   },
   undo: () => {
-    const { past, doc, future, selection, view } = get()
+    const { past, doc, future, selection, view, textSelection } = get()
     if (!past.length || !doc) return
     const prev = past[past.length - 1]
+    const restoredTextSel = prev.textSelection ?? null
     set({
       doc: prev.doc,
       past: past.slice(0, -1),
-      future: [{ doc, selection, view }, ...future].slice(0, MAX_HISTORY),
+      future: [{ doc, selection, view, textSelection }, ...future].slice(0, MAX_HISTORY),
       version: get().version + 1,
       saveState: 'dirty',
       selection: prev.selection,
       view: { ...prev.view, page: Math.min(prev.view.page, prev.doc.pages.length - 1) },
+      textSelection: restoredTextSel,
+      pendingCaretRestore: restoredTextSel ? { ...restoredTextSel, token: Date.now() + Math.random() } : null,
       lastCoalesce: null,
     })
   },
   redo: () => {
-    const { past, doc, future, selection, view } = get()
+    const { past, doc, future, selection, view, textSelection } = get()
     if (!future.length || !doc) return
     const next = future[0]
+    const restoredTextSel = next.textSelection ?? null
     set({
       doc: next.doc,
       future: future.slice(1),
-      past: [...past, { doc, selection, view }],
+      past: [...past, { doc, selection, view, textSelection }],
       version: get().version + 1,
       saveState: 'dirty',
       selection: next.selection,
       view: { ...next.view, page: Math.min(next.view.page, next.doc.pages.length - 1) },
+      textSelection: restoredTextSel,
+      pendingCaretRestore: restoredTextSel ? { ...restoredTextSel, token: Date.now() + Math.random() } : null,
       lastCoalesce: null,
     })
   },
@@ -299,6 +382,9 @@ export const useStudio = create<StudioState>((set, get) => ({
   setAnimate: (b) => set(b ? { animate: true, focusedTextId: null } : { animate: false }),
   setEditText: (id) => set(id ? { editTextOf: id, focusedTextId: id } : { editTextOf: null }),
   setFocusedTextId: (id) => set({ focusedTextId: id }),
+  setTextSelection: (elId, selection) =>
+    set({ textSelection: elId && selection ? { elId, selection } : null }),
+  clearPendingCaretRestore: () => set({ pendingCaretRestore: null }),
   bgAlign: false,
   setBgAlign: (b) => set(b ? { bgAlign: true, selection: [], tool: 'select', animate: false } : { bgAlign: false, bgCalib: null }),
   bgCalib: null,
@@ -350,13 +436,14 @@ export const studio = {
   setProps(id: string, patch: Record<string, unknown>, coalesce?: string) {
     studio.updateElement(id, (e) => {
       const props = { ...e.props, ...patch }
-      if (e.type === 'flow_text' && ('text' in patch || 'format' in patch)) {
-        Object.assign(props, { editor_document: props.format === 'html' && typeof props.text === 'string'
-          ? buildEditorDocument(props.text)
-          : null })
+      if (e.type === 'flow_text' && ('text' in patch || 'format' in patch || 'document' in patch)) {
+        Object.assign(props, { editor_document: null })
       }
       return { ...e, props } as Element
     }, { coalesce: coalesce ? `${id}.${coalesce}` : undefined })
+  },
+  editFlowDocument(id: string, nextDoc: FlowDocumentV2, nextSelection: DocSelection, coalesce?: string) {
+    useStudio.getState().editFlowDocument(id, nextDoc, nextSelection, coalesce)
   },
   addElements(els: Element[], pageIndex?: number) {
     const st = useStudio.getState()

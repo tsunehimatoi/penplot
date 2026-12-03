@@ -16,10 +16,109 @@ import tempfile
 from .font_resolver import role_font_ids
 from .geometry import Path
 
-VERSION = 11
+VERSION = 12
 MAX_BYTES = 256 * 1024 * 1024
 MAX_ENTRIES = 16
 _MAGIC = b'PPLC\x01'
+
+
+class BlockLayoutCache:
+    """Bounded in-memory LRU cache for laid-out DocumentV2 paragraph blocks.
+
+    Stores immutable snapshots of per-line item geometries (paths as raw float64
+    coord/op bytes + advance/step/flags/source) in block-local coordinates
+    (x relative to line start, y relative to line top). Because DocumentV2 uses
+    per-block deterministic PRNG seeds (`hash_block_seed(doc_seed, block.id)`),
+    editing one paragraph never invalidates cached layout for any other block.
+    """
+
+    def __init__(self, max_entries=2048, max_bytes=32 * 1024 * 1024):
+        self.entries = OrderedDict()
+        self.max_entries = max_entries
+        self.max_bytes = max_bytes
+        self.size = 0
+
+    def get(self, key):
+        entry = self.entries.get(key)
+        if entry is None:
+            return None
+        self.entries.move_to_end(key)
+        encoded_lines, line_starts, missing, _nbytes = entry
+        lines = []
+        for enc_line in encoded_lines:
+            items = []
+            for raw_paths, adv, step, is_space, underline, strike, source, atomic in enc_line:
+                paths = []
+                for coords_b, ops_b in raw_paths:
+                    vals = array('d')
+                    vals.frombytes(coords_b)
+                    paths.append(Path(vals, ops_b))
+                items.append((paths, adv, step, is_space, underline, strike, source, atomic))
+            lines.append(items)
+        return lines, list(line_starts), set(missing)
+
+    def put(self, key, lines, missing, line_starts=None):
+        if self.max_entries <= 0:
+            return
+        encoded_lines = []
+        nbytes = 0
+        for line in lines:
+            enc_line = []
+            for item in line:
+                raw_paths = []
+                for p in item.paths:
+                    cb = array('d', p.coords).tobytes()
+                    ob = bytes(p.ops)
+                    nbytes += len(cb) + len(ob)
+                    raw_paths.append((cb, ob))
+                enc_line.append((
+                    raw_paths, item.adv, item.step, item.is_space,
+                    item.underline, item.strike, item.source, item.atomic,
+                ))
+                nbytes += 64
+            encoded_lines.append(enc_line)
+        if nbytes > self.max_bytes:
+            return
+        starts = tuple(line_starts) if line_starts is not None else tuple(0 for _ in lines)
+        old = self.entries.pop(key, None)
+        if old is not None:
+            self.size -= old[3]
+        self.entries[key] = (encoded_lines, starts, frozenset(missing), nbytes)
+        self.size += nbytes
+        while len(self.entries) > self.max_entries or self.size > self.max_bytes:
+            _, evicted = self.entries.popitem(last=False)
+            self.size -= evicted[3]
+
+    def clear(self):
+        self.entries.clear()
+        self.size = 0
+
+
+BLOCK_LAYOUT_CACHE = BlockLayoutCache()
+
+
+def _document_run_font_ids(document):
+    """Collect any per-run `style.fontId` overrides in a FlowDocumentV2 dict."""
+    if not isinstance(document, dict):
+        return []
+    found = []
+    for blk in document.get('blocks') or []:
+        if not isinstance(blk, dict):
+            continue
+        btype = blk.get('type')
+        if btype == 'paragraph':
+            for run in blk.get('runs') or []:
+                fid = ((run.get('style') or {}).get('fontId')) if isinstance(run, dict) else None
+                if fid:
+                    found.append(fid)
+        elif btype == 'table':
+            for row in blk.get('rows') or []:
+                for cell in (row.get('cells') or []) if isinstance(row, dict) else []:
+                    for run in (cell.get('runs') or []) if isinstance(cell, dict) else []:
+                        fid = ((run.get('style') or {}).get('fontId')) if isinstance(run, dict) else None
+                        if fid:
+                            found.append(fid)
+    return found
 
 
 class GlyphPathCache:
@@ -189,6 +288,7 @@ def flow_key(el, paper, res, variables, settings):
     props = el.get('props') or {}
     ids = [props.get('font_id')] + [m.get('font_id') for m in props.get('font_mix') or []]
     ids += list(role_font_ids(props.get('font_roles')))
+    ids += _document_run_font_ids(props.get('document'))
     fonts = {}
     for fid in ids:
         fid = fid or res.default_font

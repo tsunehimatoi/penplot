@@ -10,7 +10,7 @@ import type { components } from './schema'
 type S = components['schemas']
 export type ProjectSummary = S['ProjectSummary']
 export type Project = S['Project']
-export type ProjectDoc = S['ProjectDoc']
+export type ProjectDoc = S['ProjectDoc-Input']
 export type ProjectVariable = S['Variable']
 export type ProjectImportResult = S['ProjectImportResult']
 export type PaperSpec = S['PaperSpec']

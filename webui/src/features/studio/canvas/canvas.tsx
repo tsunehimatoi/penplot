@@ -20,12 +20,15 @@ import {
   aabb, boxTargets, contains, corners, frameBox, intersects, localBox, paperTargets, rot, scaleOf, snapBox, toFrame,
   travelD, union, type Box, type Pt, type SnapLine,
 } from '../geometry'
-import { boxLineNum, elementOnPage, machineAxes, makeShape, maxZ, originPoint, paperDims, sortedByZ, workAreaRect } from '../model'
+import { boxLineNum, elementOnPage, machineAxes, makeShape, maxZ, originPoint, paperDims, sortedByZ, variableValues, workAreaRect } from '../model'
 import { outputIndex, pagePolylines, useRender } from '../render-engine'
 import { usePagination } from '../pagination'
 import { currentPage, studio, useStudio } from '../store'
+import { layoutFlowDocV2, layoutFreeTextStrokes, resolveFlowDocV2, useFragmentCache } from '../engine'
+import { useGlyphCache } from '../glyph-cache'
 import { ElementView, useElementRender } from './element-view'
-import { CanvasTextLayer } from './canvas-text-editor'
+import { CanvasTextLayer, useTextOverlayStore } from './canvas-text-editor'
+import { InkCanvas, type InkCanvasItem } from './ink-canvas'
 import { Guides, HANDLES, handlePoint, OriginOverlay, RULER, Rulers, SelectionFrame, sx, sy, type Handle, type Viewport } from './overlays'
 import { StrokeAnimation } from './stroke-anim'
 import { aroundPivot, bgCorners, imgToPage, liveBackground, normDeg, pageToImg, type PageBackground } from '../background'
@@ -543,6 +546,38 @@ export function Canvas({ paper, origin, workArea, insetBottom = 0, onRequestText
     [els, paper, st.readOnly, st.selection, toWorld],
   )
 
+  // ---------------------------------------------------------------- Canvas2D ink layer (60fps text strokes + selection + caret)
+  const glyphVersion = useGlyphCache((s) => s.version)
+  const fragmentVersion = useFragmentCache((s) => s.version)
+  const textOverlay = useTextOverlayStore((s) => s.overlay)
+  const inkItems = React.useMemo<InkCanvasItem[]>(() => {
+    void glyphVersion
+    void fragmentVersion
+    const vars = st.doc ? variableValues(st.doc) : {}
+    const out: InkCanvasItem[] = []
+    for (const el of els) {
+      if (el.type !== 'flow_text' && el.type !== 'text') continue
+      const isActive = textOverlay?.elementId === el.id
+      const comp = isActive ? textOverlay.composition : null
+      const layout =
+        el.type === 'flow_text'
+          ? layoutFlowDocV2(el, resolveFlowDocV2(el), paper, vars, comp)
+          : layoutFreeTextStrokes(el, vars, comp)
+      const sp = el.type === 'flow_text' ? layout.pages[st.view.sub] : layout.pages[0]
+      const onThisSub = !!(isActive && textOverlay.caret && textOverlay.caret.page === st.view.sub)
+      out.push({
+        id: el.id,
+        transform: el.transform,
+        opacity: (el.hidden ? 0.3 : 1) * (align ? 0.35 : 1),
+        page: sp,
+        selectionRects: isActive ? textOverlay.selectionRects : undefined,
+        caret: onThisSub ? textOverlay!.caret : null,
+        showCaret: !!(onThisSub && textOverlay!.focused),
+      })
+    }
+    return out
+  }, [els, paper, st.view.sub, st.doc, align, glyphVersion, fragmentVersion, textOverlay])
+
   // ---------------------------------------------------------------- bounds warnings
   const bounds = React.useMemo(() => {
     const m = new Map<string, { box: Box; outPaper: boolean; outWork: boolean }>()
@@ -755,6 +790,7 @@ export function Canvas({ paper, origin, workArea, insetBottom = 0, onRequestText
               {paper.name} · {pw}×{ph} mm · 第 {pageNumber || 1} 页 / 共 {pagination.length} 页
             </text>
           </svg>
+          <InkCanvas v={v} items={inkItems} hidden={!!animation} />
           <CanvasTextLayer
             paper={paper}
             v={v}

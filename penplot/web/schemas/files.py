@@ -4,6 +4,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import Field
 
+from ...doc_schema import FlowDocumentV2
 from .common import Model
 
 FileKind = Literal['gcode', 'svg', 'dxf', 'image', 'text', 'table', 'asset', 'export']
@@ -61,8 +62,9 @@ class TextImportResult(Model):
 
 
 class RichImportResult(Model):
-    format: Literal['markdown', 'html', 'plain']
-    content: str
+    format: Literal['document_v2', 'markdown', 'html', 'plain']
+    content: str = ''
+    document: Optional[FlowDocumentV2] = None
     title: Optional[str] = None
     warnings: list[str] = []
 

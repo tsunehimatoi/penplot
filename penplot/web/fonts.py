@@ -358,16 +358,24 @@ class FontIndex:
             if g is None:
                 continue
             xs = g.coords[0::2] if g.coords else []
-            x0 = round(float(min(xs)), 2) if xs else 0.0
-            w = getattr(g, 'advance', None)
-            has_adv = bool(w)
-            if not w:
-                w = (max(xs) - min(0.0, min(xs))) if xs else ref_size * 0.3
+            ys = g.coords[1::2] if g.coords else []
+            x0 = float(min(xs)) if xs else 0.0
+            x1 = float(max(xs)) if xs else 0.0
+            y0 = float(min(ys)) if ys else 0.0
+            y1 = float(max(ys)) if ys else 0.0
+            raw_adv = getattr(g, 'advance', None)
+            has_adv = bool(raw_adv)
+            adv_val = float(raw_adv) if has_adv else None
+            w = adv_val if has_adv else ((x1 - min(0.0, x0)) if xs else ref_size * 0.3)
             out.append({
                 'cp': cp,
                 'char': chr(cp),
                 'w': round(float(w), 2),
                 'x0': x0,
+                'x1': x1,
+                'y0': y0,
+                'y1': y1,
+                'advance': adv_val,
                 'has_advance': has_adv,
                 'path_d': self._glyph_d(g),
             })

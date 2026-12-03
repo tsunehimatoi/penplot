@@ -3,6 +3,7 @@
  * Do not make direct changes to the file.
  */
 
+import type { FlowDocumentV2 as StudioDocument } from "../features/studio/doc/schema";
 export interface paths {
     "/api/v1/fonts": {
         parameters: {
@@ -105,7 +106,11 @@ export interface paths {
          */
         get: operations["glyphs_api_v1_fonts__font_id__glyphs_get"];
         put?: never;
-        post?: never;
+        /**
+         * Glyphs Batch
+         * @description Return deduplicated glyph outlines for arbitrary-length text (not limited by GET URL length).
+         */
+        post: operations["glyphs_batch_api_v1_fonts__font_id__glyphs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -390,6 +395,26 @@ export interface paths {
         put?: never;
         /** Render Text */
         post: operations["render_text_api_v1_render_text_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/render/fragment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render Fragment
+         * @description Fast LRU-cached vector fragment render for math / chart / svg blocks.
+         */
+        post: operations["render_fragment_api_v1_render_fragment_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2340,6 +2365,22 @@ export interface components {
              */
             rx?: number | null;
         };
+        /** ChartBlockV2 */
+        ChartBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "chart";
+            /** Spec */
+            spec?: {
+                [key: string]: unknown;
+            };
+            /** Lines */
+            lines?: number | null;
+        };
         /** ClearJobs */
         ClearJobs: {
             /** Ids */
@@ -2364,6 +2405,28 @@ export interface components {
             removed_ids: string[];
             /** Skipped Ids */
             skipped_ids: string[];
+        };
+        /** CodeBlockV2 */
+        CodeBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "code";
+            /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
+             * Lang
+             * @default
+             */
+            lang: string;
+            /** Boxed */
+            boxed?: boolean | null;
         };
         /** CommandRequest */
         CommandRequest: {
@@ -2561,13 +2624,26 @@ export interface components {
             props: components["schemas"]["VectorProps"];
         };
         /** EditorDocumentNode */
-        EditorDocumentNode: {
+        "EditorDocumentNode-Input": {
             /** Kind */
             kind: string;
             /** Text */
             text?: string | null;
             /** Children */
-            children?: components["schemas"]["EditorDocumentNode"][] | null;
+            children?: components["schemas"]["EditorDocumentNode-Input"][] | null;
+            /** Attributes */
+            attributes?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** EditorDocumentNode */
+        "EditorDocumentNode-Output": {
+            /** Kind */
+            kind: string;
+            /** Text */
+            text?: string | null;
+            /** Children */
+            children?: components["schemas"]["EditorDocumentNode-Output"][] | null;
             /** Attributes */
             attributes?: {
                 [key: string]: string;
@@ -2584,6 +2660,8 @@ export interface components {
         EditorLayoutAtom: {
             /** Blockidx */
             blockIdx: number;
+            /** Blockid */
+            blockId?: string | null;
             /** Page */
             page: number;
             /** Boxidx */
@@ -2607,6 +2685,8 @@ export interface components {
         EditorLayoutLine: {
             /** Blockidx */
             blockIdx: number;
+            /** Blockid */
+            blockId?: string | null;
             /** Page */
             page: number;
             /** Boxidx */
@@ -2623,6 +2703,10 @@ export interface components {
             endCharIdx: number;
             /** Endx */
             endX: number;
+            /** Lineindex */
+            lineIndex?: number | null;
+            /** Baseliney */
+            baselineY?: number | null;
         };
         /** ElementPatch */
         ElementPatch: {
@@ -2763,8 +2847,10 @@ export interface components {
             /** Tags */
             tags?: string[] | null;
         };
+        /** FlowDocumentV2 */
+        FlowDocumentV2: StudioDocument;
         /** FlowEditorDocument */
-        FlowEditorDocument: {
+        "FlowEditorDocument-Input": {
             /**
              * Version
              * @default 1
@@ -2774,10 +2860,23 @@ export interface components {
             /** Source Crc32 */
             source_crc32: number;
             /** Blocks */
-            blocks: components["schemas"]["EditorDocumentNode"][];
+            blocks: components["schemas"]["EditorDocumentNode-Input"][];
+        };
+        /** FlowEditorDocument */
+        "FlowEditorDocument-Output": {
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            /** Source Crc32 */
+            source_crc32: number;
+            /** Blocks */
+            blocks: components["schemas"]["EditorDocumentNode-Output"][];
         };
         /** FlowTextElement */
-        FlowTextElement: {
+        "FlowTextElement-Input": {
             /** Id */
             id: string;
             /**
@@ -2870,10 +2969,106 @@ export interface components {
              *       "missing_glyph": "box"
              *     }
              */
-            props: components["schemas"]["FlowTextProps"];
+            props: components["schemas"]["FlowTextProps-Input"];
+        };
+        /** FlowTextElement */
+        "FlowTextElement-Output": {
+            /** Id */
+            id: string;
+            /**
+             * Page Offset
+             * @description Physical page offset within the source page; flow_text spans pages and ignores this field
+             * @default 0
+             */
+            page_offset: number;
+            /** Name */
+            name?: string | null;
+            /**
+             * @default {
+             *       "x": 0,
+             *       "y": 0,
+             *       "scale": 1,
+             *       "sx": 1,
+             *       "sy": 1,
+             *       "rotation": 0
+             *     }
+             */
+            transform: components["schemas"]["Transform"];
+            /**
+             * Z
+             * @default 0
+             */
+            z: number;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /**
+             * Pen
+             * @default 1
+             */
+            pen: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "flow_text";
+            /**
+             * @default {
+             *       "text": "",
+             *       "format": "plain",
+             *       "text_size": 1,
+             *       "char_space": 0,
+             *       "align": "L",
+             *       "paragraph": {
+             *         "left": 0,
+             *         "right": 0,
+             *         "spe_type": 0,
+             *         "spe_value": 0
+             *       },
+             *       "jitter": {
+             *         "baseLine": 1,
+             *         "chars": "，,.。",
+             *         "randomFirstPos": 0,
+             *         "randomFontSize": [
+             *           1,
+             *           1
+             *         ],
+             *         "randomRotate": [
+             *           0,
+             *           0
+             *         ],
+             *         "randomSpace": [
+             *           1,
+             *           1
+             *         ],
+             *         "randomXScale": [
+             *           1,
+             *           1
+             *         ],
+             *         "randomY": 0,
+             *         "randomYScale": [
+             *           1,
+             *           1
+             *         ],
+             *         "simple": 0,
+             *         "spaceWidthAdd": 0,
+             *         "tabWidthAdd": 0,
+             *         "widthAdd": 0
+             *       },
+             *       "missing_glyph": "box"
+             *     }
+             */
+            props: components["schemas"]["FlowTextProps-Output"];
         };
         /** FlowTextProps */
-        FlowTextProps: {
+        "FlowTextProps-Input": {
             /**
              * Text
              * @default
@@ -2884,8 +3079,106 @@ export interface components {
              * @default plain
              * @enum {string}
              */
-            format: "plain" | "markdown" | "html";
-            editor_document?: components["schemas"]["FlowEditorDocument"] | null;
+            format: "document_v2" | "plain" | "markdown" | "html";
+            document?: components["schemas"]["FlowDocumentV2"] | null;
+            editor_document?: components["schemas"]["FlowEditorDocument-Input"] | null;
+            rich_style?: components["schemas"]["RichStyle"] | null;
+            /** Font Id */
+            font_id?: string | null;
+            /** Font Mix */
+            font_mix?: components["schemas"]["FontMixEntry"][] | null;
+            font_roles?: components["schemas"]["FontRoles"] | null;
+            /**
+             * Text Size
+             * @description glyph scale relative to the ruled line height
+             * @default 1
+             */
+            text_size: number;
+            /**
+             * Char Space
+             * @description mm
+             * @default 0
+             */
+            char_space: number;
+            /**
+             * Align
+             * @default L
+             * @enum {string}
+             */
+            align: "L" | "C" | "R" | "D";
+            /**
+             * @default {
+             *       "spe_type": 0,
+             *       "spe_value": 0,
+             *       "left": 0,
+             *       "right": 0
+             *     }
+             */
+            paragraph: components["schemas"]["Paragraph"];
+            /**
+             * Line Num
+             * @description override paper ruling.line_num
+             */
+            line_num?: number | null;
+            /**
+             * @default {
+             *       "randomY": 0,
+             *       "randomRotate": [
+             *         0,
+             *         0
+             *       ],
+             *       "randomFontSize": [
+             *         1,
+             *         1
+             *       ],
+             *       "randomSpace": [
+             *         1,
+             *         1
+             *       ],
+             *       "randomXScale": [
+             *         1,
+             *         1
+             *       ],
+             *       "randomYScale": [
+             *         1,
+             *         1
+             *       ],
+             *       "randomFirstPos": 0,
+             *       "simple": 0,
+             *       "widthAdd": 0,
+             *       "spaceWidthAdd": 0,
+             *       "tabWidthAdd": 0,
+             *       "baseLine": 1,
+             *       "chars": "，,.。"
+             *     }
+             */
+            jitter: components["schemas"]["Jitter"];
+            /** Seed */
+            seed?: number | null;
+            /**
+             * Missing Glyph
+             * @default box
+             * @enum {string}
+             */
+            missing_glyph: "box" | "skip";
+        } & {
+            [key: string]: unknown;
+        };
+        /** FlowTextProps */
+        "FlowTextProps-Output": {
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Format
+             * @default plain
+             * @enum {string}
+             */
+            format: "document_v2" | "plain" | "markdown" | "html";
+            document?: components["schemas"]["FlowDocumentV2"] | null;
+            editor_document?: components["schemas"]["FlowEditorDocument-Output"] | null;
             rich_style?: components["schemas"]["RichStyle"] | null;
             /** Font Id */
             font_id?: string | null;
@@ -3259,6 +3552,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** GlyphBatchRequest */
+        GlyphBatchRequest: {
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
         /** GlyphInfo */
         GlyphInfo: {
             /** Cp */
@@ -3270,6 +3571,40 @@ export interface components {
              * @description advance/width in font units
              */
             w: number;
+            /**
+             * X0
+             * @description minimum X coordinate in font units (unrounded)
+             * @default 0
+             */
+            x0: number;
+            /**
+             * X1
+             * @description maximum X coordinate in font units (unrounded)
+             * @default 0
+             */
+            x1: number;
+            /**
+             * Y0
+             * @description minimum Y coordinate in font units (unrounded)
+             * @default 0
+             */
+            y0: number;
+            /**
+             * Y1
+             * @description maximum Y coordinate in font units (unrounded)
+             * @default 0
+             */
+            y1: number;
+            /**
+             * Advance
+             * @description raw font-unit advance if defined on glyph (unrounded)
+             */
+            advance?: number | null;
+            /**
+             * Has Advance
+             * @default false
+             */
+            has_advance: boolean;
             /**
              * Path D
              * @description SVG path data in font units (y down, baseline 0)
@@ -3340,6 +3675,18 @@ export interface components {
              * @default false
              */
             setup_required: boolean;
+        };
+        /** HrBlockV2 */
+        HrBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "hr";
+            /** Style */
+            style?: ("blank" | "solid" | "dashed") | null;
         };
         /** ImageElement */
         ImageElement: {
@@ -3656,6 +4003,10 @@ export interface components {
             /** Profile Id */
             profile_id?: string | null;
             overrides?: components["schemas"]["PrintOverrides"] | null;
+            /** Batch Id */
+            batch_id?: string | null;
+            /** Seq */
+            seq?: number | null;
             /**
              * Start
              * @default false
@@ -3667,10 +4018,6 @@ export interface components {
              * @default false
              */
             allow_out_of_bounds: boolean;
-            /** Batch Id */
-            batch_id?: string | null;
-            /** Seq */
-            seq?: number | null;
         };
         /** JobError */
         JobError: {
@@ -3733,8 +4080,11 @@ export interface components {
         JobRetry: {
             /** From Line */
             from_line?: number | null;
-            /** In Place */
-            in_place?: boolean;
+            /**
+             * In Place
+             * @default false
+             */
+            in_place: boolean;
         };
         /**
          * JobSource
@@ -3819,7 +4169,7 @@ export interface components {
              * Id
              * @default
              */
-            id?: string;
+            id: string;
             /** Name */
             name?: string | null;
             /** X Mm */
@@ -3832,6 +4182,31 @@ export interface components {
             h_mm: number;
             /** Line Num */
             line_num?: number | null;
+        };
+        /** LineBreakInline */
+        LineBreakInline: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "lineBreak";
+        };
+        /** ListMeta */
+        ListMeta: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bullet" | "ordered";
+            /**
+             * Level
+             * @default 0
+             */
+            level: number;
+            /** Listid */
+            listId: string;
+            /** Start */
+            start?: number | null;
         };
         /** LogData */
         LogData: {
@@ -4005,6 +4380,45 @@ export interface components {
              */
             b: number;
         };
+        /** MathBlockV2 */
+        MathBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "math";
+            /**
+             * Latex
+             * @default
+             */
+            latex: string;
+            /** Border */
+            border?: boolean | "box" | null;
+            /** Align */
+            align?: ("L" | "C" | "R" | "D") | null;
+        };
+        /** MathInline */
+        MathInline: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "math";
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Latex
+             * @default
+             */
+            latex: string;
+            /** Border */
+            border?: boolean | "box" | null;
+        };
         /** MemInfo */
         MemInfo: {
             /** Total */
@@ -4111,7 +4525,7 @@ export interface components {
             anchor?: ("paper" | "content") | null;
         };
         /** Page */
-        Page: {
+        "Page-Input": {
             /** Id */
             id: string;
             /** @description override of doc.paper */
@@ -4124,7 +4538,23 @@ export interface components {
              * Elements
              * @default []
              */
-            elements: (components["schemas"]["TextElement"] | components["schemas"]["FlowTextElement"] | components["schemas"]["ImageElement"] | components["schemas"]["SvgElement"] | components["schemas"]["DxfElement"] | components["schemas"]["ShapeElement"] | components["schemas"]["GcodeElement"])[];
+            elements: (components["schemas"]["TextElement"] | components["schemas"]["FlowTextElement-Input"] | components["schemas"]["ImageElement"] | components["schemas"]["SvgElement"] | components["schemas"]["DxfElement"] | components["schemas"]["ShapeElement"] | components["schemas"]["GcodeElement"])[];
+        };
+        /** Page */
+        "Page-Output": {
+            /** Id */
+            id: string;
+            /** @description override of doc.paper */
+            paper?: components["schemas"]["PaperRef"] | null;
+            /** @description override of the print origin */
+            origin?: components["schemas"]["OriginSpec"] | null;
+            /** @description reference background (never printed) */
+            background?: components["schemas"]["PageBackground"] | null;
+            /**
+             * Elements
+             * @default []
+             */
+            elements: (components["schemas"]["TextElement"] | components["schemas"]["FlowTextElement-Output"] | components["schemas"]["ImageElement"] | components["schemas"]["SvgElement"] | components["schemas"]["DxfElement"] | components["schemas"]["ShapeElement"] | components["schemas"]["GcodeElement"])[];
         };
         /**
          * PageBackground
@@ -4189,6 +4619,16 @@ export interface components {
              */
             locked: boolean;
             calib?: components["schemas"]["BackgroundCalib"] | null;
+        };
+        /** PageBreakBlockV2 */
+        PageBreakBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "pageBreak";
         };
         /** PageStats */
         PageStats: {
@@ -4363,6 +4803,52 @@ export interface components {
             right: number;
             /** Indent Configured */
             indent_configured?: boolean | null;
+        };
+        /** ParagraphBlockV2 */
+        ParagraphBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "paragraph";
+            /**
+             * Style
+             * @default normal
+             * @enum {string}
+             */
+            style: "normal" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+            /** Align */
+            align?: ("L" | "C" | "R" | "D") | null;
+            list?: components["schemas"]["ListMeta"] | null;
+            /**
+             * Quotedepth
+             * @default 0
+             */
+            quoteDepth: number;
+            indent?: components["schemas"]["ParagraphIndent"] | null;
+            spacing?: components["schemas"]["ParagraphSpacing"] | null;
+            /** Runs */
+            runs?: (components["schemas"]["TextInline"] | components["schemas"]["MathInline"] | components["schemas"]["VariableInline"] | components["schemas"]["LineBreakInline"])[];
+        };
+        /** ParagraphIndent */
+        ParagraphIndent: {
+            /** Leftmm */
+            leftMm?: number | null;
+            /** Rightmm */
+            rightMm?: number | null;
+            /** Firstlinemm */
+            firstLineMm?: number | null;
+        };
+        /** ParagraphSpacing */
+        ParagraphSpacing: {
+            /** Beforelines */
+            beforeLines?: number | null;
+            /** Afterlines */
+            afterLines?: number | null;
+            /** Linespan */
+            lineSpan?: number | null;
         };
         /** PenRequest */
         PenRequest: {
@@ -4718,7 +5204,7 @@ export interface components {
             is_template: boolean;
             /** Rev */
             rev: number;
-            doc: components["schemas"]["ProjectDoc"];
+            doc: components["schemas"]["ProjectDoc-Output"];
             /** Created At */
             created_at: number;
             /** Updated At */
@@ -4753,7 +5239,7 @@ export interface components {
         ProjectCreate: {
             /** Name */
             name: string;
-            doc?: components["schemas"]["ProjectDoc"] | null;
+            doc?: components["schemas"]["ProjectDoc-Input"] | null;
             /** From Template Id */
             from_template_id?: string | null;
             /**
@@ -4763,7 +5249,7 @@ export interface components {
             is_template: boolean;
         };
         /** ProjectDoc */
-        ProjectDoc: {
+        "ProjectDoc-Input": {
             /**
              * Version
              * @default 1
@@ -4796,7 +5282,43 @@ export interface components {
              *       }
              *     ]
              */
-            pages: components["schemas"]["Page"][];
+            pages: components["schemas"]["Page-Input"][];
+        };
+        /** ProjectDoc */
+        "ProjectDoc-Output": {
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Variables
+             * @default []
+             */
+            variables: components["schemas"]["Variable"][];
+            /**
+             * @default {
+             *       "paper_id": "a4-normal"
+             *     }
+             */
+            paper: components["schemas"]["PaperRef"];
+            /** @default {} */
+            print: components["schemas"]["PrintOverrides"];
+            /**
+             * Pages
+             * @default [
+             *       {
+             *         "id": "p1",
+             *         "elements": []
+             *       }
+             *     ]
+             */
+            pages: components["schemas"]["Page-Output"][];
         };
         /** ProjectImportResult */
         ProjectImportResult: {
@@ -4858,7 +5380,7 @@ export interface components {
         };
         /** ProjectUpdate */
         ProjectUpdate: {
-            doc: components["schemas"]["ProjectDoc"];
+            doc: components["schemas"]["ProjectDoc-Input"];
             /** Rev */
             rev: number;
             /** Name */
@@ -4956,6 +5478,62 @@ export interface components {
              */
             background: boolean;
         };
+        /**
+         * RenderFragmentRequest
+         * @description Fast cached vector fragment render for math / chart / svg blocks.
+         */
+        RenderFragmentRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "math" | "chart" | "svg";
+            /** Payload */
+            payload: unknown;
+            /**
+             * Em Mm
+             * @default 8
+             */
+            em_mm: number;
+            /** Width Mm */
+            width_mm?: number | null;
+            /** Height Mm */
+            height_mm?: number | null;
+            /** Line H Mm */
+            line_h_mm?: number | null;
+            /**
+             * Display
+             * @default false
+             */
+            display: boolean;
+            /**
+             * Border
+             * @default false
+             */
+            border: boolean;
+            /** Font Id */
+            font_id?: string | null;
+            font_roles?: components["schemas"]["FontRoles"] | null;
+            rich_style?: components["schemas"]["RichStyle"] | null;
+        };
+        /** RenderFragmentResult */
+        RenderFragmentResult: {
+            /** Key */
+            key: string;
+            /** Width Mm */
+            width_mm: number;
+            /** Height Mm */
+            height_mm: number;
+            /** Baseline Mm */
+            baseline_mm: number;
+            /** Lines Used */
+            lines_used: number;
+            /**
+             * Paths
+             * @description polylines in mm, y-down, top-left at (0,0)
+             */
+            paths: number[][][];
+        };
         /** RenderPage */
         RenderPage: {
             /** Index */
@@ -5016,7 +5594,7 @@ export interface components {
             /** Profile Id */
             profile_id?: string | null;
             /** @description render this unsaved doc instead of the stored one */
-            doc?: components["schemas"]["ProjectDoc"] | null;
+            doc?: components["schemas"]["ProjectDoc-Input"] | null;
         };
         /** RenderResult */
         RenderResult: {
@@ -5145,9 +5723,13 @@ export interface components {
              * Format
              * @enum {string}
              */
-            format: "markdown" | "html" | "plain";
-            /** Content */
+            format: "document_v2" | "markdown" | "html" | "plain";
+            /**
+             * Content
+             * @default
+             */
             content: string;
+            document?: components["schemas"]["FlowDocumentV2"] | null;
             /** Title */
             title?: string | null;
             /**
@@ -5214,6 +5796,15 @@ export interface components {
              * @default 1
              */
             base_line: number;
+        };
+        /** RunStyleOverride */
+        RunStyleOverride: {
+            /** Fontid */
+            fontId?: string | null;
+            /** Scale */
+            scale?: number | null;
+            /** Charspace */
+            charSpace?: number | null;
         };
         /** SaveAsTemplate */
         SaveAsTemplate: {
@@ -5361,6 +5952,23 @@ export interface components {
             teletype?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** SvgBlockV2 */
+        SvgBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "svg";
+            /**
+             * Svg
+             * @default
+             */
+            svg: string;
+            /** Heightlines */
+            heightLines?: number | null;
         };
         /** SvgElement */
         SvgElement: {
@@ -5567,11 +6175,58 @@ export interface components {
              */
             static_present: boolean;
         };
+        /** TableBlockV2 */
+        TableBlockV2: {
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "table";
+            /** Border */
+            border?: string | null;
+            /** Borderedges */
+            borderEdges?: string[] | null;
+            /** Aligns */
+            aligns?: ("L" | "C" | "R" | "D")[];
+            /** Colwidths */
+            colWidths?: number[] | null;
+            /** Rows */
+            rows?: components["schemas"]["TableRowV2"][];
+        };
+        /** TableCellV2 */
+        TableCellV2: {
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** Runs */
+            runs?: (components["schemas"]["TextInline"] | components["schemas"]["MathInline"] | components["schemas"]["VariableInline"] | components["schemas"]["LineBreakInline"])[];
+            /** Align */
+            align?: ("L" | "C" | "R" | "D") | null;
+        };
         /** TableImportResult */
         TableImportResult: {
             file: components["schemas"]["FileInfo"];
             /** Sheets */
             sheets: components["schemas"]["SheetInfo"][];
+        };
+        /** TableRowV2 */
+        TableRowV2: {
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Isheader
+             * @default false
+             */
+            isHeader: boolean;
+            /** Cells */
+            cells?: components["schemas"]["TableCellV2"][];
         };
         /** Task */
         Task: {
@@ -6057,6 +6712,40 @@ export interface components {
             /** Chars */
             chars: number;
         };
+        /** TextInline */
+        TextInline: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "text";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            marks?: components["schemas"]["TextMarks"] | null;
+            style?: components["schemas"]["RunStyleOverride"] | null;
+        };
+        /** TextMarks */
+        TextMarks: {
+            /** Bold */
+            bold?: boolean | null;
+            /** Italic */
+            italic?: boolean | null;
+            /** Underline */
+            underline?: boolean | null;
+            /** Strike */
+            strike?: boolean | null;
+            /** Code */
+            code?: boolean | null;
+            /** Sup */
+            sup?: boolean | null;
+            /** Sub */
+            sub?: boolean | null;
+            /** Link */
+            link?: string | null;
+        };
         /** TextProps */
         TextProps: {
             /**
@@ -6279,6 +6968,18 @@ export interface components {
             type: "text" | "number" | "date";
             /** Label */
             label?: string | null;
+        };
+        /** VariableInline */
+        VariableInline: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "variable";
+            /** Name */
+            name: string;
+            /** Fallback */
+            fallback?: string | null;
         };
         /** VectorImportResult */
         VectorImportResult: {
@@ -6816,9 +7517,11 @@ export type BodyImportTextApiV1ImportTextPost = components['schemas']['Body_impo
 export type BodyUploadFileApiV1FilesPost = components['schemas']['Body_upload_file_api_v1_files_post'];
 export type BodyUploadFontApiV1FontsPost = components['schemas']['Body_upload_font_api_v1_fonts_post'];
 export type BufferState = components['schemas']['BufferState'];
+export type ChartBlockV2 = components['schemas']['ChartBlockV2'];
 export type ClearJobs = components['schemas']['ClearJobs'];
 export type ClearRecords = components['schemas']['ClearRecords'];
 export type ClearedRecords = components['schemas']['ClearedRecords'];
+export type CodeBlockV2 = components['schemas']['CodeBlockV2'];
 export type CommandRequest = components['schemas']['CommandRequest'];
 export type CommandResult = components['schemas']['CommandResult'];
 export type ConnectRequest = components['schemas']['ConnectRequest'];
@@ -6829,7 +7532,8 @@ export type DiagnosticsRequest = components['schemas']['DiagnosticsRequest'];
 export type DiagnosticsResult = components['schemas']['DiagnosticsResult'];
 export type DiskInfo = components['schemas']['DiskInfo'];
 export type DxfElement = components['schemas']['DxfElement'];
-export type EditorDocumentNode = components["schemas"]["EditorDocumentNode"];
+export type EditorDocumentNodeInput = components['schemas']['EditorDocumentNode-Input'];
+export type EditorDocumentNodeOutput = components['schemas']['EditorDocumentNode-Output'];
 export type EditorLayout = components['schemas']['EditorLayout'];
 export type EditorLayoutAtom = components['schemas']['EditorLayoutAtom'];
 export type EditorLayoutLine = components['schemas']['EditorLayoutLine'];
@@ -6840,9 +7544,13 @@ export type ErrorInfo = components['schemas']['ErrorInfo'];
 export type Features = components['schemas']['Features'];
 export type FileInfo = components['schemas']['FileInfo'];
 export type FilePatch = components['schemas']['FilePatch'];
-export type FlowEditorDocument = components["schemas"]["FlowEditorDocument"];
-export type FlowTextElement = components['schemas']['FlowTextElement'];
-export type FlowTextProps = components['schemas']['FlowTextProps'];
+export type FlowDocumentV2 = components['schemas']['FlowDocumentV2'];
+export type FlowEditorDocumentInput = components['schemas']['FlowEditorDocument-Input'];
+export type FlowEditorDocumentOutput = components['schemas']['FlowEditorDocument-Output'];
+export type FlowTextElementInput = components['schemas']['FlowTextElement-Input'];
+export type FlowTextElementOutput = components['schemas']['FlowTextElement-Output'];
+export type FlowTextPropsInput = components['schemas']['FlowTextProps-Input'];
+export type FlowTextPropsOutput = components['schemas']['FlowTextProps-Output'];
 export type FontConvert = components['schemas']['FontConvert'];
 export type FontCoverage = components['schemas']['FontCoverage'];
 export type FontDetail = components['schemas']['FontDetail'];
@@ -6857,11 +7565,13 @@ export type GcodeElement = components['schemas']['GcodeElement'];
 export type GcodeErrorData = components['schemas']['GcodeErrorData'];
 export type GcodeImportResult = components['schemas']['GcodeImportResult'];
 export type GcodeProps = components['schemas']['GcodeProps'];
+export type GlyphBatchRequest = components['schemas']['GlyphBatchRequest'];
 export type GlyphInfo = components['schemas']['GlyphInfo'];
 export type GlyphPage = components['schemas']['GlyphPage'];
 export type GrblSetting = components['schemas']['GrblSetting'];
 export type Hatch = components['schemas']['Hatch'];
 export type Health = components['schemas']['Health'];
+export type HrBlockV2 = components['schemas']['HrBlockV2'];
 export type ImageElement = components['schemas']['ImageElement'];
 export type ImageImportResult = components['schemas']['ImageImportResult'];
 export type ImageProps = components['schemas']['ImageProps'];
@@ -6878,25 +7588,34 @@ export type JobSource = components['schemas']['JobSource'];
 export type JobStart = components['schemas']['JobStart'];
 export type JogRequest = components['schemas']['JogRequest'];
 export type LayoutBox = components['schemas']['LayoutBox'];
+export type LineBreakInline = components['schemas']['LineBreakInline'];
+export type ListMeta = components['schemas']['ListMeta'];
 export type LogData = components['schemas']['LogData'];
 export type LogEntry = components['schemas']['LogEntry'];
 export type LogLine = components['schemas']['LogLine'];
 export type LogSlice = components['schemas']['LogSlice'];
 export type MachineStatus = components['schemas']['MachineStatus'];
 export type Margins = components['schemas']['Margins'];
+export type MathBlockV2 = components['schemas']['MathBlockV2'];
+export type MathInline = components['schemas']['MathInline'];
 export type MemInfo = components['schemas']['MemInfo'];
 export type Metrics = components['schemas']['Metrics'];
 export type NoticeData = components['schemas']['NoticeData'];
 export type Ok = components['schemas']['Ok'];
 export type OriginSpec = components['schemas']['OriginSpec'];
-export type Page = components['schemas']['Page'];
+export type PageInput = components['schemas']['Page-Input'];
+export type PageOutput = components['schemas']['Page-Output'];
 export type PageBackground = components['schemas']['PageBackground'];
+export type PageBreakBlockV2 = components['schemas']['PageBreakBlockV2'];
 export type PageStats = components['schemas']['PageStats'];
 export type PageWarnings = components['schemas']['PageWarnings'];
 export type PaperBase = components['schemas']['PaperBase'];
 export type PaperRef = components['schemas']['PaperRef'];
 export type PaperSpec = components['schemas']['PaperSpec'];
 export type Paragraph = components['schemas']['Paragraph'];
+export type ParagraphBlockV2 = components['schemas']['ParagraphBlockV2'];
+export type ParagraphIndent = components['schemas']['ParagraphIndent'];
+export type ParagraphSpacing = components['schemas']['ParagraphSpacing'];
 export type PenRequest = components['schemas']['PenRequest'];
 export type Placement = components['schemas']['Placement'];
 export type PlacementInfo = components['schemas']['PlacementInfo'];
@@ -6911,7 +7630,8 @@ export type ProgressData = components['schemas']['ProgressData'];
 export type Project = components['schemas']['Project'];
 export type ProjectChange = components['schemas']['ProjectChange'];
 export type ProjectCreate = components['schemas']['ProjectCreate'];
-export type ProjectDoc = components['schemas']['ProjectDoc'];
+export type ProjectDocInput = components['schemas']['ProjectDoc-Input'];
+export type ProjectDocOutput = components['schemas']['ProjectDoc-Output'];
 export type ProjectImportResult = components['schemas']['ProjectImportResult'];
 export type ProjectSummary = components['schemas']['ProjectSummary'];
 export type ProjectUpdate = components['schemas']['ProjectUpdate'];
@@ -6920,6 +7640,8 @@ export type RecoveryAction = components['schemas']['RecoveryAction'];
 export type RecoveryInfo = components['schemas']['RecoveryInfo'];
 export type RecoveryStep = components['schemas']['RecoveryStep'];
 export type RenderExport = components['schemas']['RenderExport'];
+export type RenderFragmentRequest = components['schemas']['RenderFragmentRequest'];
+export type RenderFragmentResult = components['schemas']['RenderFragmentResult'];
 export type RenderPage = components['schemas']['RenderPage'];
 export type RenderRequest = components['schemas']['RenderRequest'];
 export type RenderResult = components['schemas']['RenderResult'];
@@ -6929,17 +7651,22 @@ export type RestartRequest = components['schemas']['RestartRequest'];
 export type RichImportResult = components['schemas']['RichImportResult'];
 export type RichStyle = components['schemas']['RichStyle'];
 export type Ruling = components['schemas']['Ruling'];
+export type RunStyleOverride = components['schemas']['RunStyleOverride'];
 export type SaveAsTemplate = components['schemas']['SaveAsTemplate'];
 export type ShapeElement = components['schemas']['ShapeElement'];
 export type ShapeProps = components['schemas']['ShapeProps'];
 export type SheetInfo = components['schemas']['SheetInfo'];
 export type Snapshot = components['schemas']['Snapshot'];
+export type SvgBlockV2 = components['schemas']['SvgBlockV2'];
 export type SvgElement = components['schemas']['SvgElement'];
 export type SvgProps = components['schemas']['SvgProps'];
 export type SvgTextRun = components['schemas']['SvgTextRun'];
 export type SystemData = components['schemas']['SystemData'];
 export type SystemInfo = components['schemas']['SystemInfo'];
+export type TableBlockV2 = components['schemas']['TableBlockV2'];
+export type TableCellV2 = components['schemas']['TableCellV2'];
 export type TableImportResult = components['schemas']['TableImportResult'];
+export type TableRowV2 = components['schemas']['TableRowV2'];
 export type Task = components['schemas']['Task'];
 export type TaskData = components['schemas']['TaskData'];
 export type TaskRef = components['schemas']['TaskRef'];
@@ -6955,11 +7682,14 @@ export type TeletypeType = components['schemas']['TeletypeType'];
 export type TeletypeTypeResult = components['schemas']['TeletypeTypeResult'];
 export type TextElement = components['schemas']['TextElement'];
 export type TextImportResult = components['schemas']['TextImportResult'];
+export type TextInline = components['schemas']['TextInline'];
+export type TextMarks = components['schemas']['TextMarks'];
 export type TextProps = components['schemas']['TextProps'];
 export type TraceRequest = components['schemas']['TraceRequest'];
 export type TraceResult = components['schemas']['TraceResult'];
 export type Transform = components['schemas']['Transform'];
 export type Variable = components['schemas']['Variable'];
+export type VariableInline = components['schemas']['VariableInline'];
 export type VectorImportResult = components['schemas']['VectorImportResult'];
 export type VectorProps = components['schemas']['VectorProps'];
 export type WifiInfo = components['schemas']['WifiInfo'];
@@ -7334,6 +8064,50 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlyphPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    glyphs_batch_api_v1_fonts__font_id__glyphs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                font_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlyphBatchRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -8312,6 +9086,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    render_fragment_api_v1_render_fragment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenderFragmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderFragmentResult"];
                 };
             };
             /** @description Validation Error */
