@@ -17,9 +17,12 @@ import { InterruptedJob } from './interrupted-job'
 import { RollingJobList } from './rolling-list'
 import { SummaryCard } from './summary-card'
 
-function defaultFocusForGroup(group: JobGroup | undefined): string | null {
+function defaultFocusForGroup(group: JobGroup | undefined, lastActiveId: string | null): string | null {
   if (!group) return null
-  return group.activeJob?.id ?? group.nextQueuedJob?.id ?? group.jobs[0]?.id ?? null
+  if (group.activeJob) return group.activeJob.id
+  const previous = group.jobs.find((job) => job.id === lastActiveId)
+  if (previous && previous.status !== 'done') return previous.id
+  return group.nextQueuedJob?.id ?? previous?.id ?? group.jobs[0]?.id ?? null
 }
 
 export default function JobsPage() {
@@ -45,6 +48,7 @@ export default function JobsPage() {
 
   const [selectedGroupKey, setSelectedGroupKey] = React.useState<string | null>(null)
   const [focusedJobId, setFocusedJobId] = React.useState<string | null>(null)
+  const [lastActiveId, setLastActiveId] = React.useState<string | null>(null)
 
   const activeGroupIndex = React.useMemo(() => {
     if (!groups.length) return -1
@@ -63,8 +67,8 @@ export default function JobsPage() {
     if (focusedJobId && currentGroup.jobs.some((j) => j.id === focusedJobId)) {
       return focusedJobId
     }
-    return defaultFocusForGroup(currentGroup)
-  }, [currentGroup, focusedJobId])
+    return defaultFocusForGroup(currentGroup, lastActiveId)
+  }, [currentGroup, focusedJobId, lastActiveId])
 
   const focusedJob = React.useMemo(
     () => currentGroup?.jobs.find((j) => j.id === effectiveFocusedJobId) ?? null,
@@ -72,22 +76,19 @@ export default function JobsPage() {
   )
 
   // Auto-focus group and running job whenever a new job becomes active
-  const lastActiveJobIdRef = React.useRef<string | null>(null)
+  const activeId = isJobActive(liveJob) ? liveJob?.id : null
+  const activeGroupKey = activeId ? groups.find((g) => g.activeJob?.id === activeId)?.key : null
   React.useEffect(() => {
-    const activeId = isJobActive(liveJob) ? liveJob?.id ?? null : null
-    if (!activeId || activeId === lastActiveJobIdRef.current) return
-    lastActiveJobIdRef.current = activeId
-    const ownerGroup = groups.find((g) => g.jobs.some((j) => j.id === activeId))
-    if (ownerGroup) {
-      setSelectedGroupKey(ownerGroup.key)
-      setFocusedJobId(activeId)
-    }
-  }, [liveJob, groups])
+    if (!activeId || !activeGroupKey) return
+    setLastActiveId(activeId)
+    setSelectedGroupKey(activeGroupKey)
+    setFocusedJobId(null)
+  }, [activeId, activeGroupKey])
 
   const selectGroup = React.useCallback(
     (group: JobGroup) => {
       setSelectedGroupKey(group.key)
-      setFocusedJobId(defaultFocusForGroup(group))
+      setFocusedJobId(null)
     },
     [],
   )

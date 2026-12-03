@@ -7,7 +7,7 @@ import unicodedata
 from typing import TYPE_CHECKING, Literal, Optional, Sequence
 
 if TYPE_CHECKING:
-    from .fonts import GFont
+    from .gfont import GFont
 
 CharCategory = Literal['en', 'zh', 'symbol', 'other']
 FontRoleKey = Literal['en', 'zh', 'symbol', 'fallback']
@@ -15,6 +15,28 @@ FONT_ROLE_KEYS: tuple[FontRoleKey, ...] = ('en', 'zh', 'symbol', 'fallback')
 SUBSCRIPT_DIGITS = dict(zip('₀₁₂₃₄₅₆₇₈₉', '0123456789'))
 SCRIPT_SCALE = 0.68
 SUBSCRIPT_OFFSET = 0.16
+
+
+def fallback_list(value):
+    """Accept both the original single fallback and an ordered list."""
+    if isinstance(value, list):
+        return value
+    return [value] if value else []
+
+
+def role_font_ids(roles):
+    for value in (roles or {}).values():
+        yield from fallback_list(value)
+
+
+_SYMBOL_BASE = {**dict.fromkeys('−‐‑‒–—﹣', '-'),
+                **dict.fromkeys('‘’', "'"), **dict.fromkeys('“”', '"')}
+
+
+def symbol_base(ch):
+    if 0xFF01 <= ord(ch) <= 0xFF5E:
+        return chr(ord(ch) - 0xFEE0)
+    return _SYMBOL_BASE.get(ch)
 
 
 def _is_cjk(code: int) -> bool:
@@ -58,13 +80,14 @@ class FontResolver:
         self,
         primary: GFont,
         font_mix: Optional[Sequence[tuple[GFont, float]]] = None,
-        font_roles: Optional[dict[str, GFont]] = None,
+        font_roles: Optional[dict[str, GFont | list[GFont]]] = None,
     ) -> None:
         self.primary = primary
         self.font_mix: list[tuple[GFont, float]] = [
             (f, float(w)) for f, w in (font_mix or ()) if float(w) > 0
         ]
-        self.font_roles: dict[str, GFont] = dict(font_roles or {})
+        self.font_roles = dict(font_roles or {})
+        self.fallbacks = fallback_list(self.font_roles.pop('fallback', None))
 
     def pick(self, ch: str, rng: random.Random) -> GFont:
         cat = char_category(ch)
@@ -84,20 +107,20 @@ class FontResolver:
         if self.primary.has_glyph(ch):
             return self.primary
 
-        fallback = self.font_roles.get('fallback')
-        if fallback is not None and fallback.has_glyph(ch):
-            return fallback
+        for fallback in self.fallbacks:
+            if fallback.has_glyph(ch):
+                return fallback
 
         return self.primary
 
     def pick_glyph(self, ch: str, rng: random.Random):
-        """Prefer the original glyph, then try the base digit for a missing subscript."""
+        """Prefer the original glyph, then try an equivalent symbol or the base digit."""
         font = self.pick(ch, rng)
         glyph = font.glyph(ch)
-        digit = SUBSCRIPT_DIGITS.get(ch)
-        if digit is not None and (glyph is None or not glyph.ops):
-            digit_font = self.pick(digit, rng)
-            digit_glyph = digit_font.glyph(digit)
-            if digit_glyph is not None and digit_glyph.ops:
-                return digit_font, digit_glyph, True
+        base = SUBSCRIPT_DIGITS.get(ch) or symbol_base(ch)
+        if base is not None and (glyph is None or not glyph.ops):
+            base_font = self.pick(base, rng)
+            base_glyph = base_font.glyph(base)
+            if base_glyph is not None and base_glyph.ops:
+                return base_font, base_glyph, ch in SUBSCRIPT_DIGITS
         return font, glyph, False

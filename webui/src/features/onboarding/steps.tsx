@@ -732,7 +732,7 @@ export function DoneStep({ skipped }: { skipped: string[] }) {
     ['每次开机先设原点', '断电、急停、报警之后，原点都会失效。', '/help/glossary#origin'],
     ['打印前走一遍边框', '笔抬着走，确认不会写出纸外。', '/help/glossary#frame'],
     ['出意外就按急停', 'Ctrl/⌘ + . 或右上角红色按钮。', '/help/safety#estop'],
-    ['字变成方框？', '那是字体缺字，换个字体或混排补字。', '/help/fonts#missing'],
+    ['字变成方框？', '那是字体缺字，换个字体或添加补充字体。', '/help/fonts#missing'],
     ['一次写很多张', '用表格批量写信封、席位卡。', '/help/batch'],
   ]
   return (

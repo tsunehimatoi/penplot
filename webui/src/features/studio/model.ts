@@ -452,10 +452,10 @@ export function elementKey(el: Element, paper: PaperBase, vars: Record<string, s
   const p = el.type === 'flow_text' ? JSON.stringify([paper.width_mm, paper.height_mm, paper.orientation, paper.margins, paper.ruling, paper.layout_boxes ?? []]) : ''
   const usesVars = (el.type === 'text' || el.type === 'flow_text') && el.props.text.includes('{{')
   const textRenderKey = el.type === 'flow_text' || el.type === 'text'
-    ? `text-layout-v9|${el.props.seed == null ? el.id : ''}|`
+    ? `text-layout-v10|${el.props.seed == null ? el.id : ''}|`
     : ''
   const svgRenderKey = el.type === 'svg'
-    ? `svg-layout-v2|${el.props.text_seed == null && (el.props.font_mix?.length || el.props.text_jitter) ? el.id : ''}|`
+    ? `svg-layout-v3|${el.props.text_seed == null && (el.props.font_mix?.length || el.props.text_jitter) ? el.id : ''}|`
     : ''
   return `${textRenderKey}${svgRenderKey}${el.type}|${JSON.stringify(el.props)}|${p}|${usesVars ? JSON.stringify(vars) : ''}`
 }

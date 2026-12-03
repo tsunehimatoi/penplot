@@ -296,6 +296,18 @@ export async function ensureGlyphs(fontId: string | null | undefined, text: stri
   }
 }
 
+export function fallbackIds(value: FontRoles['fallback']): string[] {
+  return Array.isArray(value) ? value : value ? [value] : []
+}
+
+export function symbolBase(ch: string): string | undefined {
+  const code = ch.codePointAt(0)!
+  if (code >= 0xff01 && code <= 0xff5e) return String.fromCodePoint(code - 0xfee0)
+  if ('−‐‑‒–—﹣'.includes(ch)) return '-'
+  if ('‘’'.includes(ch)) return "'"
+  if ('“”'.includes(ch)) return '"'
+}
+
 function resolvePrimaryFontId(
   primaryFontId: string | null | undefined,
   fontMix?: FontMixEntry[] | null,
@@ -317,7 +329,7 @@ export function ensureElementGlyphs(
     if (fontRoles.en) fids.add(fontRoles.en)
     if (fontRoles.zh) fids.add(fontRoles.zh)
     if (fontRoles.symbol) fids.add(fontRoles.symbol)
-    if (fontRoles.fallback) fids.add(fontRoles.fallback)
+    for (const fid of fallbackIds(fontRoles.fallback)) fids.add(fid)
   }
   if (fontMix) {
     for (const m of fontMix) {
@@ -430,13 +442,13 @@ export function pickFontForChar(
     return { fontId: primary, ...primInfo, pending: true }
   }
 
-  if (fontRoles?.fallback) {
-    const fbInfo = getCachedGlyph(fontRoles.fallback, ch)
+  for (const fid of fallbackIds(fontRoles?.fallback)) {
+    const fbInfo = getCachedGlyph(fid, ch)
     if (fbInfo.glyph != null && (fbInfo.glyph.segs.length > 0 || fbInfo.glyph.w > 0)) {
-      return { fontId: fontRoles.fallback, ...fbInfo }
+      return { fontId: fid, ...fbInfo }
     }
     if (fbInfo.glyph === undefined) {
-      return { fontId: fontRoles.fallback, ...fbInfo, pending: true }
+      return { fontId: fid, ...fbInfo, pending: true }
     }
   }
 

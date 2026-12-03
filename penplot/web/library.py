@@ -11,6 +11,7 @@ import shutil
 import time
 import zipfile
 
+from ..font_resolver import role_font_ids
 from ..layout import page_presets
 from .db import jdump, jload
 from .errors import ApiError, not_found
@@ -532,7 +533,7 @@ class Projects:
                     ids.add(pr['font_id'])
                 for m in pr.get('font_mix') or []:
                     ids.add(m.get('font_id'))
-                for fid in (pr.get('font_roles') or {}).values():
+                for fid in role_font_ids(pr.get('font_roles')):
                     if fid:
                         ids.add(fid)
                 if el.get('type') == 'svg':

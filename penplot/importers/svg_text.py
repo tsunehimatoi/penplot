@@ -26,6 +26,7 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET
 
+from ..font_resolver import symbol_base
 from ..geometry import Path
 from ..math_layout import math_symbol_paths
 
@@ -690,6 +691,10 @@ def layout_block(block, font_for, size_scale=1.0, fonts_set=None, rng=None, miss
         fam = st.get('font-family') or ''
         em, (g, adv_u, ox, miss) = glyph_metrics(fam, c.ch)
         script_scale, script_offset = 1.0, 0.0
+        if miss and (base := symbol_base(c.ch)):
+            base_em, replacement = glyph_metrics(fam, base)
+            if not replacement[3]:
+                em, (g, adv_u, ox, miss) = base_em, replacement
         if miss:
             decomposition = unicodedata.decomposition(c.ch).split()
             if len(decomposition) == 2 and decomposition[0] in ('<super>', '<sub>'):

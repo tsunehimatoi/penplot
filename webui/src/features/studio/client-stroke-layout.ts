@@ -15,7 +15,7 @@ import type {
 import { BARE_TEX_SOURCE, DELIMITED_FORMULA_SOURCE, markdownToHtml } from '@/lib/html-to-md'
 import { crc32Utf8 } from '@/lib/crc32'
 import { defaultFontId } from './actions'
-import { pickFontForChar, useGlyphCache } from './glyph-cache'
+import { pickFontForChar, symbolBase, useGlyphCache } from './glyph-cache'
 import { boxLineNum, effectiveLayoutBoxes, NO_JITTER } from './model'
 import { spacingWidthEm } from './text-spacing'
 
@@ -608,14 +608,18 @@ function buildGlyphItem(
   let picked = pickFontForChar(ch, primaryFontId, fontRoles, fontMix, rng)
   let syntheticSubscript = false
   const digit = ch.charCodeAt(0) - 0x2080
-  if (digit >= 0 && digit <= 9 && !picked.pending && !picked.glyph?.segs.length) {
-    // The glyph cache preloads ASCII digits for every selected font.
-    const fallback = pickFontForChar(String(digit), primaryFontId, fontRoles, fontMix, rng)
+  const isSubscript = digit >= 0 && digit <= 9
+  const base = isSubscript ? String(digit) : symbolBase(ch)
+  if (base && !picked.pending && !picked.glyph?.segs.length) {
+    // The glyph cache preloads ASCII glyphs for every selected font.
+    const fallback = pickFontForChar(base, primaryFontId, fontRoles, fontMix, rng)
     if (fallback.glyph?.segs.length || fallback.pending) {
       picked = fallback
-      syntheticSubscript = true
-      effSize *= SCRIPT_SCALE
-      baseline += lineH * SUBSCRIPT_OFFSET
+      if (isSubscript) {
+        syntheticSubscript = true
+        effSize *= SCRIPT_SCALE
+        baseline += lineH * SUBSCRIPT_OFFSET
+      }
     }
   }
   const g = picked.glyph

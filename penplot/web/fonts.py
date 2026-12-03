@@ -9,6 +9,7 @@ import secrets
 import threading
 import zlib
 
+from ..font_resolver import SUBSCRIPT_DIGITS, symbol_base
 from ..gfont import GFont, read_header
 from ..psf import load_font, read_psf, write_gfont_bytes, write_psf
 from .db import jdump, jload
@@ -42,6 +43,10 @@ class Coverage:
         if c < 0x10000:
             return bool(self.bmp[c >> 3] & (1 << (c & 7)))
         return c in self.astral
+
+    def renders(self, ch):
+        base = SUBSCRIPT_DIGITS.get(ch) or symbol_base(ch)
+        return ord(ch) in self or (base is not None and ord(base) in self)
 
     def codes(self):
         out = []
@@ -253,7 +258,7 @@ class FontIndex:
             missing = None
             if covers is not None:
                 c = self.cov(r['id'])
-                missing = [chr(cp) for cp in want if cp not in c]
+                missing = [chr(cp) for cp in want if not c.renders(chr(cp))]
             out.append(self.summary(r, missing))
         if covers:
             out.sort(key=lambda s: (len(s['missing'] or []), -s['glyph_count']))
@@ -275,7 +280,7 @@ class FontIndex:
             for ch in text:
                 if ch.isspace() or ch in seen:
                     continue
-                if ord(ch) not in c:
+                if not c.renders(ch):
                     seen.append(ch)
             return {'missing': seen, 'ranges': None}
         codes = c.codes()

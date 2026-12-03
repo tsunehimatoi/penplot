@@ -19,6 +19,7 @@ import sys
 import zlib
 from array import array
 
+from .font_resolver import fallback_list, role_font_ids
 from .gcode import optimize_paths, parse_gcode, split_paths
 from .generated_gcode import generate_analyzed_gcode
 from .geometry import Path, bbox_of, translate_all
@@ -152,7 +153,7 @@ def _font_roles(pr, res):
     for k in ('en', 'zh', 'symbol', 'fallback'):
         fid = raw.get(k)
         if fid:
-            out[k] = res.font(fid)
+            out[k] = [res.font(i) for i in fallback_list(fid)] if k == 'fallback' else res.font(fid)
     return out or None
 
 
@@ -732,7 +733,7 @@ def _jsonable(o):
 
 def _font_idents(pr, res):
     ids = [pr.get('font_id')] + [m.get('font_id') for m in pr.get('font_mix') or []]
-    ids += [fid for fid in (pr.get('font_roles') or {}).values() if fid]
+    ids += [fid for fid in role_font_ids(pr.get('font_roles')) if fid]
     out = []
     for fid in ids:
         fid = fid or res.default_font
@@ -822,7 +823,7 @@ def _element_paths(el, paper, res, variables, mc, warn):
     t = el.get('type')
     pr = el.get('props') or {}
     if t == 'text':
-        key = {'layout_version': 4, 'props': pr, 'text': substitute(pr.get('text', ''), variables), 'id': el.get('id'),
+        key = {'layout_version': 5, 'props': pr, 'text': substitute(pr.get('text', ''), variables), 'id': el.get('id'),
                'fonts': _font_idents(pr, res), 'settings': mc.settings}
         return _cached_element(res, t, key, lambda w: text_box_paths(el, res, variables, mc.settings, w),
                                warn)

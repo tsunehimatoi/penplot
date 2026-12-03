@@ -2,7 +2,7 @@
  * Font picker (05-review §1.2-3): sections 最近使用 · 收藏 · 完整覆盖当前文字 · 全部; each row previews the first
  * 6 characters of the current text; "缺 N" badges from GET /fonts?covers=.
  */
-import { Check, ChevronsUpDown, Star, TriangleAlert } from 'lucide-react'
+import { Check, ChevronsUpDown, Star } from 'lucide-react'
 import * as React from 'react'
 import { api } from '@/api/client'
 import type { FontSummary } from '@/api/studio'
@@ -35,7 +35,16 @@ export function sampleOf(text: string) {
   return [...new Set([...text.replace(/\{\{[^}]*\}\}/g, '')].filter((c) => c.trim()))].slice(0, 6).join('') || '见字如面'
 }
 
-export function FontPicker({ value, onChange, text, id }: { value: string | null | undefined; onChange: (id: string) => void; text: string; id?: string }) {
+interface FontPickerProps {
+  value: string | null | undefined
+  onChange: (id: string) => void
+  text: string
+  id?: string
+  exclude?: string[]
+  placeholder?: string
+}
+
+export function FontPicker({ value, onChange, text, id, exclude = [], placeholder }: FontPickerProps) {
   const fonts = useFonts()
   const cov = useFontCoverage(text)
   const [open, setOpen] = React.useState(false)
@@ -43,7 +52,7 @@ export function FontPicker({ value, onChange, text, id }: { value: string | null
   const [favs, setFavs] = React.useState(() => readList(FAV_KEY))
   const missing = React.useMemo(() => new Map((cov.data ?? []).map((f) => [f.id, f.missing ?? []])), [cov.data])
   const sample = React.useMemo(() => sampleOf(text), [text])
-  const all = (fonts.data ?? []).filter((f) => !f.hidden || f.id === value)
+  const all = (fonts.data ?? []).filter((f) => (!f.hidden && !exclude.includes(f.id)) || f.id === value)
   const byId = new Map(all.map((f) => [f.id, f]))
   const cur = byId.get(value ?? '')
   const ql = q.trim().toLowerCase()
@@ -69,7 +78,6 @@ export function FontPicker({ value, onChange, text, id }: { value: string | null
     setFavs(next)
     writeList(FAV_KEY, next)
   }
-  const curMissing = missing.get(value ?? '')
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o) setQ('') }}>
@@ -79,10 +87,10 @@ export function FontPicker({ value, onChange, text, id }: { value: string | null
             type="button"
             role="combobox"
             aria-expanded={open}
-            aria-label="字体"
+            aria-label={placeholder ?? '字体'}
             className="focus-ring press inline-flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-sm bg-bg-elevated pl-2 pr-1 text-body shadow-sm pointer-coarse:h-11"
           >
-            <span className={cn('truncate', !cur && 'text-secondary-label')}>{cur?.display_name ?? (fonts.isLoading ? '加载字体…' : '默认字体')}</span>
+            <span className={cn('truncate', !cur && 'text-secondary-label')}>{cur?.display_name ?? (fonts.isLoading ? '加载字体…' : placeholder ?? '默认字体')}</span>
             <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-accent text-white">
               <ChevronsUpDown className="size-3" strokeWidth={2.5} />
             </span>
@@ -90,7 +98,7 @@ export function FontPicker({ value, onChange, text, id }: { value: string | null
         </PopoverTrigger>
         <PopoverContent align="end" className="w-[340px] p-1.5">
           <SearchField autoFocus value={q} onValueChange={setQ} placeholder="搜索字体" />
-          <div className="mt-1 max-h-[min(420px,60dvh)] overflow-y-auto overscroll-contain" role="listbox" aria-label="字体">
+          <div className="mt-1 max-h-[min(420px,60dvh)] overflow-y-auto overscroll-contain" role="listbox" aria-label={placeholder ?? '字体'}>
             {sections.length === 0 ? <p className="px-2 py-6 text-center text-footnote text-secondary-label">没有匹配的字体</p> : null}
             {sections.map((s) => (
               <div key={s.title} className="py-1">
@@ -140,22 +148,14 @@ export function FontPicker({ value, onChange, text, id }: { value: string | null
           </div>
         </PopoverContent>
       </Popover>
-      {curMissing && curMissing.length ? (
-        <span className="flex items-center gap-1 text-footnote text-on-tint-orange">
-          <TriangleAlert className="size-3" />
-          这款字体缺 {curMissing.length} 个字
-        </span>
-      ) : null}
     </div>
   )
 }
 
 /** Best covering font for `text` (fewest missing), excluding `exclude`. */
-export function useBestFont(text: string, exclude?: string | null) {
+export function useBestFont(text: string, exclude: (string | null | undefined)[]) {
   const cov = useFontCoverage(text)
-  return React.useMemo(() => {
-    const list = (cov.data ?? []).filter((f) => !f.hidden && f.id !== exclude)
-    list.sort((a, b) => (a.missing?.length ?? 0) - (b.missing?.length ?? 0))
-    return list[0] ?? null
-  }, [cov.data, exclude])
+  if (cov.isPlaceholderData) return null
+  // /fonts?covers= returns the best-covered fonts first.
+  return cov.data?.find((font) => !font.hidden && !exclude.includes(font.id)) ?? null
 }

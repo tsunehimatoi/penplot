@@ -3097,7 +3097,7 @@ export interface components {
             /** Symbol */
             symbol?: string | null;
             /** Fallback */
-            fallback?: string | null;
+            fallback?: string | string[] | null;
         };
         /** FontSummary */
         FontSummary: {

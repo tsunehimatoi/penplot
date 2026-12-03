@@ -12,7 +12,7 @@ from itertools import accumulate, pairwise
 from ..geometry import Path, bbox_of
 
 PX_MM = 25.4 / 96.0
-SVG_LAYOUT_VERSION = 2
+SVG_LAYOUT_VERSION = 3
 MAX_DASH_INTERVALS = 100_000
 _HAS_TEXT = re.compile(rb'<(?:[\w-]+:)?(?:text|flowRoot)[\s>/]')
 

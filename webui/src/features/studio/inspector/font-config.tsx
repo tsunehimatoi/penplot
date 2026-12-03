@@ -3,14 +3,15 @@ import * as React from 'react'
 import type { FontMixEntry, FontRoles } from '@/api/studio'
 import { Button, NumberField, Slider } from '@/components/ui'
 import { useFonts } from '../data'
+import { fallbackIds } from '../glyph-cache'
+import { defaultFontId } from '../actions'
 import { Row } from './controls'
 import { FontPicker } from './font-picker'
 
-const ROLE_ITEMS: { key: keyof FontRoles; label: string; sample: string }[] = [
+const ROLE_ITEMS: { key: Exclude<keyof FontRoles, 'fallback'>; label: string; sample: string }[] = [
   { key: 'en', label: '英文', sample: 'Abc123' },
   { key: 'zh', label: '中文', sample: '汉字示例' },
   { key: 'symbol', label: '符号', sample: '，。！？+-=' },
-  { key: 'fallback', label: '补充', sample: 'αβγ①②' },
 ]
 
 interface FontConfigProps {
@@ -27,6 +28,8 @@ export function FontConfig({ fontId, fontRoles, fontMix, text, onChange }: FontC
   const allFonts = (fonts.data ?? []).filter((f) => !f.hidden)
 
   const roles = fontRoles ?? {}
+  const fallbacks = fallbackIds(roles.fallback)
+  const used = [fontId ?? defaultFontId() ?? 'builtin', ...fallbacks, ...(fontMix ?? []).map((m) => m.font_id)]
   const activeRoleCount = ROLE_ITEMS.filter((r) => !!roles[r.key]).length
   const mixList = fontMix ?? []
   const isMixed = mixList.length > 1
@@ -34,7 +37,7 @@ export function FontConfig({ fontId, fontRoles, fontMix, text, onChange }: FontC
 
   const [rolesOpen, setRolesOpen] = React.useState(activeRoleCount > 0)
 
-  const setRole = (key: keyof FontRoles, val: string | null) => {
+  const setRole = (key: keyof FontRoles, val: string | string[] | null) => {
     const next: FontRoles = { ...roles, [key]: val || null }
     const hasAny = Object.values(next).some((v) => !!v)
     onChange({ font_roles: hasAny ? next : null })
@@ -183,6 +186,23 @@ export function FontConfig({ fontId, fontRoles, fontMix, text, onChange }: FontC
         )}
       </div>
 
+      {fallbacks.map((fid, idx) => (
+        <Row key={idx} label={`补充字体 ${idx + 1}`}>
+          <FontPicker value={fid} text={text} exclude={used} onChange={(id) =>
+            setRole('fallback', fallbacks.map((v, i) => i === idx ? id : v))} />
+          <Button size="sm" variant="ghost" title="移除补充字体" onClick={() => {
+            const next = fallbacks.filter((_, i) => i !== idx)
+            setRole('fallback', next.length ? next : null)
+          }}><X className="size-3" /></Button>
+        </Row>
+      ))}
+      {allFonts.some((f) => !used.includes(f.id)) && (
+        <Row label="缺字补充">
+          <FontPicker value={null} text={text} exclude={used} placeholder="添加补充字体"
+            onChange={(id) => setRole('fallback', [...fallbacks, id])} />
+        </Row>
+      )}
+
       <div className="px-1 pt-0.5">
         <button
           type="button"
@@ -210,7 +230,7 @@ export function FontConfig({ fontId, fontRoles, fontMix, text, onChange }: FontC
                   <FontPicker
                     value={val}
                     onChange={(v) => setRole(key, v)}
-                    text={key === 'fallback' ? text || sample : sample}
+                    text={sample}
                   />
                   {val ? (
                     <Button

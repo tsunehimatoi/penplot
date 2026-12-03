@@ -7,7 +7,7 @@ import { cn } from '@/lib/cn'
 import { plainToHtml } from '@/lib/html-to-md'
 import { toast } from '@/lib/toast'
 import { resolveTextRender } from '../client-stroke-layout'
-import { useGlyphCache } from '../glyph-cache'
+import { fallbackIds, useGlyphCache } from '../glyph-cache'
 import { JITTER_PRESETS, NO_JITTER, DEFAULT_RICH_STYLE, pagePaperRef, resolvePaper, variableValues } from '../model'
 import { usePagination } from '../pagination'
 import { studio, useStudio } from '../store'
@@ -51,7 +51,7 @@ export function TextContent({ el, autoFocus }: { el: TextElement | FlowTextEleme
   const glyphVersion = useGlyphCache((s) => s.version)
   const papers = usePapers()
   const pagination = usePagination(doc)
-  const { r } = useElementRender(el)
+  const { r, stale } = useElementRender(el)
 
   const clientRender = React.useMemo(() => {
     void glyphVersion
@@ -60,7 +60,7 @@ export function TextContent({ el, autoFocus }: { el: TextElement | FlowTextEleme
     const paper = resolvePaper(pagePaperRef(doc, pg), papers.data)
     return resolveTextRender(el, paper, variableValues(doc), view.sub)
   }, [doc, el, papers.data, view.page, view.sub, glyphVersion])
-  const missing = r?.missing?.length ? r.missing : clientRender?.missing ?? []
+  const missing = (stale || r?.status !== 'ok' ? undefined : r.missing) ?? clientRender?.missing ?? []
   const overflow = r?.overflow ?? clientRender?.overflow ?? false
 
   const pageCount = React.useMemo(() => {
@@ -207,13 +207,17 @@ export function TextContent({ el, autoFocus }: { el: TextElement | FlowTextEleme
 }
 
 function MissingGlyphs({ el, missing }: { el: TextElement | FlowTextElement; missing: string[] }) {
-  const best = useBestFont(el.props.text, el.props.font_id)
+  const roles = el.props.font_roles
+  const fallbacks = fallbackIds(roles?.fallback)
+  const best = useBestFont(el.props.text, [el.props.font_id])
+  const sample = missing.slice(0, 400)
+  const supplement = useBestFont(sample.join(''), [el.props.font_id, ...fallbacks, ...(el.props.font_mix ?? []).map((m) => m.font_id)])
   const set = new Set(missing)
   const lines = el.props.text.split('\n').filter((l) => [...l].some((c) => set.has(c))).slice(0, 4)
   return (
     <Note tone="orange" icon={<TriangleAlert />}>
       <span className="font-medium">缺 {missing.length} 字：{missing.slice(0, 12).join('')}{missing.length > 12 ? '…' : ''}</span>
-      <span className="block text-footnote">这些字会被画成方框。</span>
+      <span className="block text-footnote">{el.props.missing_glyph === 'skip' ? '这些字会被跳过。' : '这些字会被画成方框。'}</span>
       <span className="mt-1 block rounded-sm bg-bg-elevated/70 px-1.5 py-1 text-footnote text-label">
         {lines.map((l, i) => (
           <span key={i} className="block truncate">
@@ -227,9 +231,12 @@ function MissingGlyphs({ el, missing }: { el: TextElement | FlowTextElement; mis
             换成「{best.display_name}」{best.missing?.length ? `（缺 ${best.missing.length}）` : ''}
           </Button>
         ) : null}
-        {best && el.props.font_id ? (
-          <Button size="sm" variant="gray" onClick={() => studio.setProps(el.id, { font_mix: [{ font_id: el.props.font_id!, weight: 1 }, { font_id: best.id, weight: 1 }] })}>
-            加入混排
+        {supplement && supplement.missing && supplement.missing.length < sample.length ? (
+          <Button size="sm" variant="tinted" onClick={() => {
+            pushRecentFont(supplement.id)
+            studio.setProps(el.id, { font_roles: { ...roles, fallback: [...fallbacks, supplement.id] } })
+          }}>
+            用「{supplement.display_name}」补 {sample.length - supplement.missing.length} 字
           </Button>
         ) : null}
       </span>

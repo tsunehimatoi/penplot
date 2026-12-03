@@ -13,9 +13,10 @@ import struct
 import sys
 import tempfile
 
+from .font_resolver import role_font_ids
 from .geometry import Path
 
-VERSION = 10
+VERSION = 11
 MAX_BYTES = 256 * 1024 * 1024
 MAX_ENTRIES = 16
 _MAGIC = b'PPLC\x01'
@@ -187,7 +188,7 @@ def flow_key(el, paper, res, variables, settings):
     from . import builtin_font
     props = el.get('props') or {}
     ids = [props.get('font_id')] + [m.get('font_id') for m in props.get('font_mix') or []]
-    ids += list((props.get('font_roles') or {}).values())
+    ids += list(role_font_ids(props.get('font_roles')))
     fonts = {}
     for fid in ids:
         fid = fid or res.default_font

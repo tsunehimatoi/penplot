@@ -32,7 +32,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   { id: 'single-line-font', title: '单线字体', aliases: ['单线字体', '单线', 'gfont', 'psf'], article: 'glossary', anchor: 'single-line-font',
     short: '每一笔是一条线的字体（.gfont / .psf），笔尖照着写一遍即可。普通 TTF 是空心轮廓，描出来会是双线。' },
   { id: 'missing-glyph', title: '缺字', aliases: ['缺字', '方框', 'missing'], article: 'fonts', anchor: 'missing',
-    short: '字体里没有的字会被写成方框。可以换字体、加第二种字体补字，或改用常用字。' },
+    short: '字体里没有的字会被写成方框。可以换字体、添加补充字体，或改用常用字。' },
   { id: 'font-size', title: '字号', aliases: ['字号', '字高', 'size_mm'], article: 'fonts', anchor: 'size',
     short: '字号按毫米设置。不同字体的字面大小不同，同样 10 mm 有的写出来只有 5 mm 高，以预览为准。' },
   { id: 'paper', title: '纸张', aliases: ['纸张', '纸', '纸张尺寸'], article: 'paper', anchor: 'size',

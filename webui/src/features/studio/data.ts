@@ -22,7 +22,7 @@ export function useFontCoverage(text: string, enabled = true) {
       if (needsStrokeGlyph(c)) chars.add(c)
       if (chars.size >= 400) break
     }
-    return [...chars].join('').slice(0, 400)
+    return [...chars].join('')
   }, [text])
   return useQuery({
     queryKey: qk.fonts.list({ covers: uniq }),

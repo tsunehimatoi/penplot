@@ -81,6 +81,47 @@ def test_font_resolver_roles_and_fallback():
     assert resolver.pick('?', rng) is primary
 
 
+@pytest.mark.parametrize(('fallbacks', 'missing'), [
+    ([], {'水', '分'}), ('water', {'分'}), (['water', 'part'], set()),
+])
+def test_formula_supplements_clear_only_resolved_warnings(fallbacks, missing):
+    res = _MockResources({
+        'primary': _MockFont('primary', 'NFE%＝=10-'),
+        'water': _MockFont('water', '水'),
+        'part': _MockFont('part', '分'),
+    })
+    props = {'font_id': 'primary', 'text': 'NFE% = 100 − 水分％',
+             'font_roles': {'fallback': fallbacks}, 'missing_glyph': 'skip'}
+    for kind in ('text', 'flow_text'):
+        warn = {'missing': set(), 'overflow': False}
+        el = {'id': 'formula', 'props': props}
+        if kind == 'text':
+            paths = text_box_paths(el, res, {}, Settings(), warn)
+        else:
+            paths = flow_text_pages(el, {'width_mm': 210, 'height_mm': 297}, res, {}, Settings(), warn)[0]
+        assert len(paths) == 12 - len(missing)
+        assert warn['missing'] == missing
+
+
+def test_coverage_matches_symbol_and_subscript_fallbacks():
+    from penplot.web.fonts import Coverage, encode_coverage
+    coverage = Coverage(encode_coverage(map(ord, '-%A"2')))
+    for char in '−‑％Ａ”₂':
+        assert coverage.renders(char)
+    assert not coverage.renders('≠')
+
+
+def test_native_symbol_in_later_fallback_precedes_substitution():
+    primary = _MockFont('primary', 'A-')
+    first = _MockFont('first', 'A水')
+    second = _MockFont('second', '水−')
+    resolver = FontResolver(primary, font_roles={'fallback': [first, second]})
+    rng = random.Random(1)
+    for char, expected in [('A', primary), ('水', first), ('−', second), ('‑', primary)]:
+        font, glyph, subscript = resolver.pick_glyph(char, rng)
+        assert font is expected and glyph.ops and not subscript
+
+
 def test_font_resolver_weighted_mix():
     f1 = _MockFont('f1', 'ab')
     f2 = _MockFont('f2', 'ab')

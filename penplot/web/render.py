@@ -11,6 +11,7 @@ import shutil
 import struct
 import zipfile
 
+from ..font_resolver import fallback_list, role_font_ids
 from ..compose import SVG_DEFAULT_FONT, decode_paths, preview_svg
 from .config import _bundled
 from .db import jdump
@@ -40,7 +41,7 @@ class RenderService:
                 for m in pr.get('font_mix') or []:
                     if m.get('font_id'):
                         fonts.add(m['font_id'])
-                fonts.update(v for v in (pr.get('font_roles') or {}).values() if v)
+                fonts.update(v for v in role_font_ids(pr.get('font_roles')) if v)
                 if pr.get('text_font_id'):              # svg <text>
                     fonts.add(pr['text_font_id'])
                 fonts.update(v for v in (pr.get('text_font_map') or {}).values() if v)
@@ -74,7 +75,8 @@ class RenderService:
                         pr['font_mix'] = [m for m in pr['font_mix'] if m.get('font_id') not in missing_fonts] or None
                     if pr.get('font_roles'):
                         pr['font_roles'] = {
-                            k: (None if v in missing_fonts else v)
+                            k: ([fid for fid in fallback_list(v) if fid not in missing_fonts] if k == 'fallback'
+                                else None if v in missing_fonts else v)
                             for k, v in pr['font_roles'].items()
                         }
                     if pr.get('text_font_id') in missing_fonts:

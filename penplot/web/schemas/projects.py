@@ -68,7 +68,7 @@ class FontRoles(Model):
     en: Optional[str] = None
     zh: Optional[str] = None
     symbol: Optional[str] = None
-    fallback: Optional[str] = None
+    fallback: Optional[str | list[str]] = None
 
 
 class Jitter(Model):
