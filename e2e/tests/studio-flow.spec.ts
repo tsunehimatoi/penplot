@@ -98,11 +98,10 @@ test('paste omits empty clipboard list shells and preserves real lists', async (
   await canvas.getByRole('radio', { name: '可视化' }).click()
   await paste(editor, markdown, emptyList + '<div>' + markdown.replaceAll('\n', '<br>') + '</div>', false)
   await expect(editor.locator('ol')).toHaveCount(0)
-  await expect(editor.locator('.math-inline')).toHaveText(latex)
-  await expect(editor.locator('code')).toHaveText(['氨氮(纳氏试剂法)', '0.05 mg/L'])
+  await expect(editor.locator('p')).toHaveText(markdown.split('\n'))
+  await expect(editor.locator('code, strong, .math-inline')).toHaveCount(0)
 
   await canvas.getByRole('radio', { name: '源码' }).click()
-  await expect(source).toHaveValue(markdown)
   await paste(source, '第一项\n第二项', emptyList + '<ol><li>第一项</li><li>第二项</li></ol>')
   await expect(source).toHaveValue('1. 第一项\n2. 第二项')
 
@@ -145,9 +144,16 @@ test('paste omits empty clipboard list shells and preserves real lists', async (
     await expect(editor.locator('ol, li')).toHaveCount(0)
   }
 
-  await paste(editor, '普通文本\n下一行')
-  await expect(editor.locator('ol')).toHaveCount(0)
-  await expect(editor.locator('p')).toHaveText(['普通文本', '下一行'])
+  await paste(editor, '1. 普通文本\n# 下一行')
+  await expect(editor.locator('ol, h1')).toHaveCount(0)
+  await expect(editor.locator('p')).toHaveText(['1. 普通文本', '# 下一行'])
+
+  await paste(editor, '标题', '<h1>标题</h1>')
+  const heading = editor.locator('h1')
+  await heading.evaluate((node) => getSelection()?.collapse(node, 0))
+  await editor.press('Backspace')
+  await expect(heading).toHaveCount(0)
+  await expect(editor.locator('p')).toHaveText('标题')
 })
 
 test('report formulas retain their list placement without visible dollar delimiters', async ({ page, viewport }) => {

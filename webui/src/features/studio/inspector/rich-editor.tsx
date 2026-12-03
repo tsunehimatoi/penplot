@@ -1214,7 +1214,7 @@ export function WysiwygSurface({
 
     e.preventDefault()
 
-    const htmlToInsert = richHtml || (looksLikeMarkdown(plainData) ? markdownToHtml(plainData) : plainToHtml(plainData))
+    const htmlToInsert = richHtml || plainToHtml(plainData)
     if (!htmlToInsert) return
 
     const ed = editorRef.current
@@ -1434,6 +1434,18 @@ export function WysiwygSurface({
     if (e.key === 'Backspace') {
       const range = getSelectionInside(ed)
       if (!range || !range.collapsed) return
+      const heading = findClosestBlock(ed, range.startContainer)
+      if (heading?.matches('h1,h2,h3,h4,h5,h6')) {
+        const beforeCaret = document.createRange()
+        beforeCaret.selectNodeContents(heading)
+        beforeCaret.setEnd(range.startContainer, range.startOffset)
+        const prefix = beforeCaret.cloneContents()
+        if (!prefix.textContent && !prefix.querySelector('br, svg, math')) {
+          e.preventDefault()
+          document.execCommand('formatBlock', false, 'p')
+          return
+        }
+      }
       const blk = findTopBlockChild(ed, range.startContainer)
       if (blk && blk.previousElementSibling && isPageBreakNode(blk.previousElementSibling)) {
         const atStart = document.createRange()

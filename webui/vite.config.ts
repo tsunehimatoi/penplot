@@ -1,4 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { Agent as HttpAgent } from 'node:http'
+import { Agent as HttpsAgent } from 'node:https'
 import path from 'node:path'
 import { brotliCompressSync, constants as zc, gzipSync } from 'node:zlib'
 import { fileURLToPath, URL } from 'node:url'
@@ -7,6 +9,8 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
 const BACKEND = process.env.PENPLOT_BACKEND ?? 'http://localhost:8080'
+const Agent = new URL(BACKEND).protocol === 'https:' ? HttpsAgent : HttpAgent
+const apiProxy = { target: BACKEND, changeOrigin: false, ws: true, agent: new Agent({ keepAlive: true }) }
 
 /**
  * Emit pre-compressed `.gz` and `.br` siblings for text assets so the FastAPI static
@@ -49,12 +53,12 @@ export default defineConfig({
     port: 5173,
     host: true,
     proxy: {
-      '/api': { target: BACKEND, changeOrigin: false, ws: true },
+      '/api': apiProxy,
     },
   },
   preview: {
     proxy: {
-      '/api': { target: BACKEND, changeOrigin: false, ws: true },
+      '/api': apiProxy,
     },
   },
   build: {

@@ -31,7 +31,15 @@ def cmd_serve(args):
               timeout_keep_alive=int(os.environ.get('PENPLOT_KEEPALIVE_S', '75')))
     if cfg.tls_cert and cfg.tls_key:
         kw.update(ssl_certfile=cfg.tls_cert, ssl_keyfile=cfg.tls_key)
-    uvicorn.run(app, **kw)
+    if sys.platform == 'win32':
+        # This service handles sockets. The proactor transport can fail in
+        # shutdown(SHUT_RDWR) on a disconnected Windows loopback socket.
+        import asyncio
+        import anyio
+        server = uvicorn.Server(uvicorn.Config(app, **kw))
+        anyio.run(server.serve, backend_options={'loop_factory': asyncio.SelectorEventLoop})
+    else:
+        uvicorn.run(app, **kw)
     return 0
 
 

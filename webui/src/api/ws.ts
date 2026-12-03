@@ -68,7 +68,8 @@ class PenplotSocket {
     this.started = true
     window.addEventListener('online', this.kick)
     document.addEventListener('visibilitychange', this.onVisible)
-    this.connect()
+    // Let a mount/cleanup/remount settle before opening a network connection.
+    queueMicrotask(this.kick)
   }
 
   stop() {
