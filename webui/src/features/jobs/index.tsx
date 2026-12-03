@@ -13,7 +13,7 @@ import { useBreakpoint } from '@/lib/media'
 import { CLEAR_JOB_LABELS, runJobCleanup } from './bulk-actions'
 import { groupJobsBySend, type JobGroup } from './grouping'
 import { JobDetailSheet } from './job-detail'
-import { RecoveryBanner } from './recovery-wizard'
+import { InterruptedJob } from './interrupted-job'
 import { RollingJobList } from './rolling-list'
 import { SummaryCard } from './summary-card'
 
@@ -147,7 +147,7 @@ export default function JobsPage() {
     <Page title="任务">
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 empty:hidden">
-          <RecoveryBanner jobs={all.data} />
+          <InterruptedJob jobs={all.data} />
         </div>
 
         <div role="group" aria-label="清理任务" className="flex flex-wrap justify-end gap-2">

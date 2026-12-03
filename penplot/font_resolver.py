@@ -12,6 +12,9 @@ if TYPE_CHECKING:
 CharCategory = Literal['en', 'zh', 'symbol', 'other']
 FontRoleKey = Literal['en', 'zh', 'symbol', 'fallback']
 FONT_ROLE_KEYS: tuple[FontRoleKey, ...] = ('en', 'zh', 'symbol', 'fallback')
+SUBSCRIPT_DIGITS = dict(zip('₀₁₂₃₄₅₆₇₈₉', '0123456789'))
+SCRIPT_SCALE = 0.68
+SUBSCRIPT_OFFSET = 0.16
 
 
 def _is_cjk(code: int) -> bool:
@@ -86,3 +89,15 @@ class FontResolver:
             return fallback
 
         return self.primary
+
+    def pick_glyph(self, ch: str, rng: random.Random):
+        """Prefer the original glyph, then try the base digit for a missing subscript."""
+        font = self.pick(ch, rng)
+        glyph = font.glyph(ch)
+        digit = SUBSCRIPT_DIGITS.get(ch)
+        if digit is not None and (glyph is None or not glyph.ops):
+            digit_font = self.pick(digit, rng)
+            digit_glyph = digit_font.glyph(digit)
+            if digit_glyph is not None and digit_glyph.ops:
+                return digit_font, digit_glyph, True
+        return font, glyph, False

@@ -535,6 +535,10 @@ class Projects:
                 for fid in (pr.get('font_roles') or {}).values():
                     if fid:
                         ids.add(fid)
+                if el.get('type') == 'svg':
+                    if pr.get('text_font_id'):
+                        ids.add(pr['text_font_id'])
+                    ids.update(v for v in (pr.get('text_font_map') or {}).values() if v)
         return ids
 
     def export_bundle(self, pid, as_zip=False):

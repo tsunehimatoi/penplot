@@ -16,11 +16,12 @@ import { useJobSelection } from './bulk-actions'
 import type { ReactNode } from 'react'
 
 export async function confirmStart(job: Job, origin_valid: boolean | undefined) {
+  const continuation = job.source.from_line != null
   return confirm({
-    title: `开始打印「${job.name}」？`,
+    title: `${continuation ? '续写' : '开始打印'}「${job.name}」？`,
     description: [
-      '请确认：纸张已放好并固定；笔已抬起且位于纸张原点。',
-      origin_valid ? '' : '原点现在无效：开始时会把笔当前的位置设为原点（如果机器配置允许）。',
+      continuation ? '请保持笔架和纸张在中断时的位置。' : '请确认纸张已固定，笔已抬起且位于纸张原点。',
+      origin_valid || continuation ? '' : '原点现在无效：开始时会把笔当前的位置设为原点（如果机器配置允许）。',
       job.out_of_work_area ? '注意：作品超出机器行程。' : '',
     ]
       .filter(Boolean)

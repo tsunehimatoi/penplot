@@ -172,8 +172,12 @@ Element semantics:
   svg/dxf: null = native units; gcode: native mm, y flipped to page space).
 - `svg` text (`<text>/<tspan>`): `props.text_mode` `font` (default) draws it with a single-stroke font,
   `outline` keeps only geometry the file already has (live text is not drawn; warning), `skip` ignores text.
-  Font per run: `text_font_map` (SVG font-family name, case-insensitive, first mapped name in the family list
-  wins) → `text_font_id` → app default font. `text_size_scale` multiplies every font-size around each glyph's
+  SVG text uses the text box's `font_roles` and `font_mix`. A `text_font_map` entry (case-insensitive family
+  list, then first mapped family name) supplies the primary font for that run and takes precedence over the mix.
+  Otherwise the primary comes from `text_font_id` or the app default. Automatic selection uses Hei Stroke
+  when the app default is penplot Sans, and for missing glyphs when no supplemental font was chosen.
+  Missing Unicode superscripts and subscripts can be built from the base glyph, and common math symbols
+  have single-stroke fallbacks. `text_size_scale` multiplies every font-size around each glyph's
   origin (baselines stay put); `text_jitter` = text Jitter shape (subset used: randomFontSize, randomX/YScale,
   randomRotate, randomY ×em, randomSpace on a 0.15 em gap, baseLine, simple), `text_seed` (null = from element id),
   `missing_glyph` `box|skip`. Missing chars go to page `warnings.missing_glyphs`; textPath (laid out as plain text),

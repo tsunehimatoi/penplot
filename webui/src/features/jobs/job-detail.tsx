@@ -1,5 +1,4 @@
 import { Download, FolderOpen, Play, RotateCcw, Square, Trash2, TriangleAlert } from 'lucide-react'
-import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { isApiError } from '@/api/client'
 import { downloadFrom } from '@/api/download'
@@ -21,7 +20,6 @@ import { formatDuration, formatNumber, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 import { confirmStart } from './queue-card'
 import { OutcomeCard } from './outcome-card'
-import { RecoveryWizard, isRecoverable } from './recovery-wizard'
 import { useMachineGate } from '@/features/machine/gate'
 import { JobStatusBadge, formatDateTime, jobDuration, sourceInfo, useTimeline, type TimelineEvent } from './shared'
 
@@ -92,19 +90,17 @@ function JobDetailBody({ job, onClose }: { job: Job; onClose: () => void }) {
   const events = useTimeline((s) => s.events[job.id]) ?? []
   const active = isJobActive(job)
   const blocked = useMachineGate().leaseBlocked
-  const [wizard, setWizard] = React.useState(false)
   const terminal = TERMINAL_JOB_STATUSES.includes(job.status)
   const pct = progress?.percent ?? job.percent ?? (job.total_lines ? (100 * (job.acked_line ?? 0)) / job.total_lines : 0)
-  const acked = progress?.line_acked ?? job.acked_line ?? 0
   const src = sourceInfo(job)
   const timeline = buildTimeline(job, events)
   const bb = job.bbox && job.bbox.length === 4 ? job.bbox : null
   const overrides = Object.entries(job.overrides ?? {}).filter(([, v]) => v != null && typeof v !== 'object')
 
-  const doRetry = (from?: number) =>
+  const doRetry = () =>
     retry.mutate(
-      { id: job.id, from_line: from },
-      { onSuccess: (j) => (toast.success(from ? `已创建续写任务（从第 ${from} 行）` : '已加入队列', { description: j?.name }), navigate(`/jobs/${j.id}`)) },
+      { id: job.id },
+      { onSuccess: (j) => (toast.success('已加入队列', { description: j.name }), navigate(`/jobs/${j.id}`)) },
     )
 
   return (
@@ -119,7 +115,7 @@ function JobDetailBody({ job, onClose }: { job: Job; onClose: () => void }) {
           <div className="flex flex-col gap-1.5">
             <ProgressBar value={pct} tone={job.status === 'paused' ? 'orange' : 'accent'} label="进度" valueText={`${Math.floor(pct)}%`} />
             <p className="text-footnote text-secondary-label tabular-nums">
-              {Math.floor(pct)}% · 行 {acked.toLocaleString()} / {job.total_lines.toLocaleString()}
+              {Math.floor(pct)}%
               {active ? ` · 剩余约 ${formatDuration(progress?.eta_s ?? job.eta_s)}` : ''}
             </p>
           </div>
@@ -163,7 +159,7 @@ function JobDetailBody({ job, onClose }: { job: Job; onClose: () => void }) {
         </div>
       </div>
 
-      {terminal && job.status !== 'done' ? <OutcomeCard job={job} onWizard={() => setWizard(true)} /> : null}
+      {terminal && job.status !== 'done' ? <OutcomeCard key={job.id} job={job} /> : null}
 
       <GroupedList header="信息">
         <ListRow label="来源" value={src.label} />
@@ -202,7 +198,6 @@ function JobDetailBody({ job, onClose }: { job: Job; onClose: () => void }) {
       </section>
 
       <JobLog job={job} />
-      {isRecoverable(job) ? <RecoveryWizard job={job} open={wizard} onOpenChange={setWizard} /> : null}
 
       {terminal || job.status === 'queued' ? (
         <Button

@@ -15,6 +15,7 @@ const REASON: Record<string, string> = {
   estop: '已急停',
   gcode_error: 'G 代码错误',
   serial_lost: '串口连接丢失',
+  controller_reset: '控制板意外复位',
   process_crash: '服务异常退出',
   shutdown: '服务关闭',
   alarm_locked: '机器处于报警锁定',

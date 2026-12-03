@@ -15,7 +15,7 @@ import tempfile
 
 from .geometry import Path
 
-VERSION = 9
+VERSION = 10
 MAX_BYTES = 256 * 1024 * 1024
 MAX_ENTRIES = 16
 _MAGIC = b'PPLC\x01'
@@ -74,12 +74,15 @@ def composition_key(doc, papers, res, mc, variables=None, page_filter=None):
     it. External origin/placement arguments are deliberately not inputs here.
     """
     from . import builtin_font
+    from .importers.svg import SVG_LAYOUT_VERSION
     data = {'version': VERSION, 'doc': doc, 'papers': papers, 'mc': mc,
             'variables': variables or {}, 'filter': sorted(page_filter) if page_filter is not None else None,
             'default_font': res.default_font,
             'fonts': {k: _ident(v) for k, v in res.fonts.items()},
             'files': {k: _ident(v) for k, v in res.files.items()},
             'builtin': _ident(builtin_font.__file__)}
+    if any(el.get('type') == 'svg' for pg in doc.get('pages') or [] for el in pg.get('elements') or []):
+        data['svg_layout'] = SVG_LAYOUT_VERSION
     raw = json.dumps(data, sort_keys=True, default=_json_default, allow_nan=False).encode('utf-8')
     return hashlib.sha256(raw).hexdigest()
 

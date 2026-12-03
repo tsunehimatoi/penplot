@@ -170,7 +170,7 @@ function EStopCard() {
   const state = useLive((s) => s.estop)
   const setEstop = useLive((s) => s.setEstop)
   const originValid = useLive((s) => s.machine?.origin_valid ?? true)
-  const retryFrom = useLive((s) => (s.finished?.job.reason === 'estop' ? s.finished.job.can_retry_from : null) ?? s.job?.can_retry_from ?? null)
+  const canContinue = useLive((s) => s.finished?.job.reason === 'estop' && s.finished.job.can_retry_from != null)
   const compact = useIsCompact()
   const [busy, setBusy] = React.useState(false)
   if (!state || state.phase === 'sending') return null
@@ -193,9 +193,11 @@ function EStopCard() {
         <p className="mt-0.5 text-callout text-secondary-label">
           {failed
             ? `${state.error ?? '无法连接设备'}。请立即切断机器电源或按下物理急停。`
-            : originValid
-              ? `队列已清空，坐标仍然有效${retryFrom ? `，可在任务页从第 ${retryFrom} 行续写` : ''}。解锁后可继续操作。`
-              : '坐标已丢失，笔的状态未知：请先点动 Z 抬笔，再把笔移到要写内容的左上角重新设原点。'}
+            : canContinue
+              ? '保持笔架和纸张在原处。解锁后可在任务页继续写。'
+              : originValid
+                ? '队列已清空。解锁后可继续操作。'
+                : '坐标已丢失，笔的状态未知：请先点动 Z 抬笔，再把笔移到要写内容的左上角重新设原点。'}
         </p>
         <div className="mt-3 flex gap-2">
           {failed ? (

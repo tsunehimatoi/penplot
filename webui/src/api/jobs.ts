@@ -108,6 +108,14 @@ export function useJobActions() {
     meta: { errorTitle: '重新打印失败' },
     onSettled: invalidate,
   })
+  const continueJob = useMutation({
+    mutationFn: async ({ id, from_line }: { id: string; from_line: number }) => {
+      const job = await api.post<Job>(`/jobs/${id}/retry`, { from_line })
+      return (await startJobGuarded(job.id, { set_zero: false })) ?? job
+    },
+    meta: { errorTitle: '续写失败' },
+    onSettled: invalidate,
+  })
   const frame = useMutation({
     mutationFn: (id: string) => api.post<Job>(`/jobs/${id}/frame`, { z: 'up' }),
     meta: { errorTitle: '走边框失败' },
@@ -127,5 +135,5 @@ export function useJobActions() {
     meta: { errorTitle: '重命名失败' },
     onSettled: invalidate,
   })
-  return { start, remove, retry, frame, startNext, removeBatch, rename, clear }
+  return { start, remove, retry, continueJob, frame, startNext, removeBatch, rename, clear }
 }

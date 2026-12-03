@@ -27,6 +27,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 
 from ..geometry import Path
+from ..math_layout import math_symbol_paths
 
 SVG_NS = 'http://www.w3.org/2000/svg'
 XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
@@ -565,7 +566,13 @@ class _Metrics:
         elif unicodedata.category(ch) in ('Cc', 'Cf', 'Mn'):
             r = (None, 0.0, 0.0, False)
         else:
-            r = (None, (1.0 if wide else 0.6) * em, 0.0, True)    # missing glyph
+            symbol = math_symbol_paths(ch, em)
+            if symbol is None:
+                r = (None, (1.0 if wide else 0.6) * em, 0.0, True)
+            else:
+                paths, advance = symbol
+                glyph = Path([x for p in paths for x in p.coords], [op for p in paths for op in p.ops])
+                r = (glyph, advance, 0.0, False)
         self.cache[ch] = r
         return r
 
@@ -640,12 +647,26 @@ def _baseline_shift(c, fs):
 
 
 def layout_block(block, font_for, size_scale=1.0, fonts_set=None, rng=None, missing=None,
-                 missing_glyph='box', metrics_cls=None):
-    """-> [Path] in svgelements px. font_for(families list) -> stroke font."""
+                 missing_glyph='box', metrics_cls=None, font_resolver_for=None):
+    """-> [Path] in svgelements px, with a stroke font or character resolver per family list."""
     import random
     rng = rng or random.Random(0)
     fs_j = fonts_set
+    families = {}
     metrics = {}
+
+    def glyph_metrics(family, ch):
+        if family not in families:
+            names = split_families(family)
+            families[family] = font_resolver_for(names) if font_resolver_for else font_for(names)
+        source = families[family]
+        font = source.pick(ch, rng) if font_resolver_for else source
+        ident = id(font)
+        if ident not in metrics:
+            metrics[ident] = (metrics_cls or _Metrics)(font)
+        metric = metrics[ident]
+        return metric.em, metric.glyph(ch)
+
     vertical = 'vertical' in block.flags
     placed = []           # (chunk_id, glyph_path_local or None, x0, x_end)
     chunks = []           # [anchor, start, end]
@@ -667,12 +688,18 @@ def layout_block(block, font_for, size_scale=1.0, fonts_set=None, rng=None, miss
             chunk = [str(st.get('text-anchor') or 'start').strip().lower(), cx if not vertical else cy, None]
             chunks.append(chunk)
         fam = st.get('font-family') or ''
-        font = font_for(split_families(fam))
-        m = metrics.get(id(font))
-        if m is None:
-            m = metrics[id(font)] = (metrics_cls or _Metrics)(font)
-        g, adv_u, ox, miss = m.glyph(c.ch)
-        k = fs / m.em
+        em, (g, adv_u, ox, miss) = glyph_metrics(fam, c.ch)
+        script_scale, script_offset = 1.0, 0.0
+        if miss:
+            decomposition = unicodedata.decomposition(c.ch).split()
+            if len(decomposition) == 2 and decomposition[0] in ('<super>', '<sub>'):
+                base_ch = chr(int(decomposition[1], 16))
+                base_em, (base_g, base_adv, base_ox, _) = glyph_metrics(fam, base_ch)
+                if base_g is not None:
+                    em, g, adv_u, ox, miss = base_em, base_g, base_adv, base_ox, False
+                    script_scale = 0.64
+                    script_offset = -0.36 if decomposition[0] == '<super>' else 0.18
+        k = fs / em
         jfs = _rand(rng, fs_j.randomFontSize) if fs_j else 1.0
         sx = k * jfs * (_rand(rng, fs_j.randomXScale) if fs_j else 1.0)
         sy = k * jfs * (_rand(rng, fs_j.randomYScale) if fs_j else 1.0)
@@ -682,7 +709,7 @@ def layout_block(block, font_for, size_scale=1.0, fonts_set=None, rng=None, miss
             if fs_j.randomY:
                 jy = rng.uniform(-fs_j.randomY, fs_j.randomY) * fs
             jy += (float(fs_j.baseLine) - 1.0) * 0.75 * fs
-        adv = adv_u * k
+        adv = adv_u * k * script_scale
         base = cy + _baseline_shift(c, fs) + jy
         if vertical:
             gx0 = cx - adv / 2.0
@@ -695,8 +722,8 @@ def layout_block(block, font_for, size_scale=1.0, fonts_set=None, rng=None, miss
             out = []
             cs, sn = (math.cos(math.radians(rot)), math.sin(math.radians(rot))) if rot else (1.0, 0.0)
             for i in range(0, len(co), 2):
-                lx = (co[i] - ox) * sx
-                ly = co[i + 1] * sy
+                lx = (co[i] - ox) * sx * script_scale
+                ly = (co[i + 1] * script_scale + script_offset * em) * sy
                 if rot:
                     lx, ly = lx * cs - ly * sn, lx * sn + ly * cs
                 out.append(gx0 + lx)

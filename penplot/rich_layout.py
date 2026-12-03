@@ -12,7 +12,7 @@ import random
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from .font_resolver import FontResolver
+from .font_resolver import FontResolver, SCRIPT_SCALE, SUBSCRIPT_OFFSET
 from .geometry import Affine2D, Path
 from .layout import FontsSet, PageInfo, ParagraphFormat, _NO_LINE_START
 from .layout_cache import GlyphPathCache
@@ -132,9 +132,6 @@ class RichTextDocument:
 
     # ------------------------------------------------------------------ font & glyph helpers
 
-    def _pick_font(self, ch: str):
-        return self._font_resolver.pick(ch, self.rng)
-
     def _rand(self, pair):
         lo, hi = pair[0], pair[1]
         return lo if lo == hi else lo + self.rng.random() * (hi - lo)
@@ -149,9 +146,11 @@ class RichTextDocument:
         space_width = SPACE_WIDTH_EM.get(ch)
         if space_width is not None:
             return [], line_h_mm * eff_size * space_width
-        font = self._pick_font(ch)
-        g = font.glyph(ch)
+        font, g, synthetic_subscript = self._font_resolver.pick_glyph(ch, self.rng)
         if g is not None and g.ops:
+            if synthetic_subscript:
+                eff_size *= SCRIPT_SCALE
+                baseline += line_h_mm * SUBSCRIPT_OFFSET
             j_size = self._rand(fs.randomFontSize) if apply_jitter else 1.0
             j_xs = self._rand(fs.randomXScale) if apply_jitter else 1.0
             j_ys = self._rand(fs.randomYScale) if apply_jitter else 1.0
@@ -197,7 +196,7 @@ class RichTextDocument:
                     c[idx] = c[idx] - 0.22 * (c[idx + 1] - baseline)
             if fs.simple > 0 and apply_jitter:
                 p.rdp_simplify(fs.simple * 25.4 / 96.0)
-            if ch.isascii() and ch.isalnum():
+            if synthetic_subscript or (ch.isascii() and ch.isalnum()):
                 adv = max(adv, p.bbox()[2] if italic else bb[2] + shift)
             if cache_key is not None:
                 self._glyph_cache.put(cache_key, p, adv)
@@ -344,8 +343,8 @@ class RichTextDocument:
         if SPACE_WIDTH_EM.get(ch) == 0:
             return _RichItem([], 0.0, 0.0, is_space=True)
         # Bold remains an editor/IR style; a pen writes each glyph only once.
-        sc = scale_mult * (0.68 if (run.sup or run.sub) else 1.0)
-        y_shift = (-line_h * 0.22) if run.sup else ((line_h * 0.16) if run.sub else 0.0)
+        sc = scale_mult * (SCRIPT_SCALE if (run.sup or run.sub) else 1.0)
+        y_shift = (-line_h * 0.22) if run.sup else ((line_h * SUBSCRIPT_OFFSET) if run.sub else 0.0)
         ps, adv = self._glyph_paths(ch, line_h, scale_mult=sc, italic=run.italic)
         if y_shift:
             for p in ps:

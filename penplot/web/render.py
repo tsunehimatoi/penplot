@@ -11,7 +11,8 @@ import shutil
 import struct
 import zipfile
 
-from ..compose import decode_paths, preview_svg
+from ..compose import SVG_DEFAULT_FONT, decode_paths, preview_svg
+from .config import _bundled
 from .db import jdump
 from .errors import ApiError, not_found
 
@@ -77,7 +78,7 @@ class RenderService:
                             for k, v in pr['font_roles'].items()
                         }
                     if pr.get('text_font_id') in missing_fonts:
-                        pr['text_font_id'] = default_font
+                        pr['text_font_id'] = None
                     if pr.get('text_font_map'):
                         pr['text_font_map'] = {k: v for k, v in pr['text_font_map'].items() if v not in missing_fonts}
             fonts = {f for f in fonts if f not in missing_fonts} | {default_font}
@@ -91,7 +92,13 @@ class RenderService:
             for pg in doc.get('pages') or []:
                 pg['origin'] = None
         rid = 'r' + secrets.token_hex(5)
-        fmap = {k: v for k, v in c.fonts.paths().items() if k in fonts or k == default_font}
+        font_paths = c.fonts.paths()
+        fmap = {k: v for k, v in font_paths.items() if k in fonts or k == default_font}
+        if any(el.get('type') == 'svg' and ((el.get('props') or {}).get('text_mode') or 'font') == 'font'
+               for pg in doc.get('pages') or [] for el in pg.get('elements') or []):
+            fallback = font_paths.get(SVG_DEFAULT_FONT) or _bundled(os.path.join('fonts', SVG_DEFAULT_FONT + '.psf'))
+            if os.path.isfile(fallback):
+                fmap[SVG_DEFAULT_FONT] = fallback
         return rid, {
             'rid': rid, 'out_dir': os.path.join(self.root, rid), 'doc': doc, 'papers': papers,
             'fonts': fmap, 'files': file_paths, 'default_font': default_font,

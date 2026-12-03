@@ -287,8 +287,8 @@ def test_whitespace_has_no_font_lookup_or_missing_glyph_warning(monkeypatch):
     page = PageInfo()
     flow = RichTextDocument(page, None)
     plain = TextDocument(page, None)
-    monkeypatch.setattr(flow, '_pick_font', unexpected_lookup)
-    monkeypatch.setattr(plain, '_pick_font', unexpected_lookup)
+    monkeypatch.setattr(flow._font_resolver, 'pick_glyph', unexpected_lookup)
+    monkeypatch.setattr(plain._font_resolver, 'pick_glyph', unexpected_lookup)
     for ch, width in [(' ', 3), ('\t', 6), ('\u00a0', 3), ('\u202f', 1.8), ('\u3000', 10), ('\u200b', 0)]:
         item = flow._build_char_item(ch, TextRun(ch), 10, 1)
         assert not item.paths and isclose(item.adv, width)

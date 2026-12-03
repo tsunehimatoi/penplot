@@ -11,7 +11,7 @@ from penplot import compose
 from penplot.builtin_font import load_builtin
 from penplot.compose import Resolver, _element_paths
 from penplot.geometry import bbox_of
-from penplot.importers.svg import load_svg
+from penplot.importers.svg import SvgError, load_svg
 from penplot.importers.svg_text import font_em_units
 
 HEI = os.path.join(REPO, 'fonts', 'open-hei-stroke.psf')
@@ -131,6 +131,37 @@ def test_missing_glyph_box_and_skip(tmp_path):
     assert miss == {'中'} and len(ps) == 1
 
 
+def test_svg_formula_scripts_and_missing_math_symbols(tmp_path):
+    path = _write(tmp_path, '<text x="10" y="20" font-size="10">2²₂−±√</text>'
+                           '<text x="10" y="40" font-size="10">R<tspan baseline-shift="super" '
+                           'font-size="65%">2</tspan>=1</text>')
+    ps, _info, missing, _msgs = _render(path)
+    assert not missing
+    digit, sup, sub, minus, plus_minus, *_ = [p.bbox() for p in ps]
+    assert sup[2] - sup[0] < digit[2] - digit[0]
+    assert sup[3] < digit[3] < sub[3]
+    assert minus[0] > sub[2] and plus_minus[0] > minus[2]
+    row = ps[-4:]
+    assert row[1].bbox()[3] < row[0].bbox()[3] == row[-1].bbox()[3]
+    assert row[0].bbox()[3] == pytest.approx(40)
+
+
+def test_svg_dash_pattern_uses_local_units_and_resets_at_subpaths(tmp_path):
+    path = _write(tmp_path, '<g transform="scale(2 3)" stroke="black" fill="none" '
+                           'style="stroke-dasharray:3,2;stroke-dashoffset:1">'
+                           '<path d="M1 2 H5 V6 M1 8 H4"/></g>')
+    ps, info = load_svg(path)
+    assert info['shape_paths'] == len(ps) == 3
+    for p, coords in zip(ps, [[2, 6, 6, 6], [10, 6, 10, 15], [2, 24, 6, 24]]):
+        assert p.coords == pytest.approx(coords, abs=0.01)
+
+
+def test_svg_dash_pattern_limits_path_expansion(tmp_path):
+    path = _write(tmp_path, '<path d="M0 0 H10" stroke="black" stroke-dasharray=".000001"/>')
+    with pytest.raises(SvgError, match='虚线过密'):
+        load_svg(path)
+
+
 @pytest.mark.skipif(not os.path.exists(HEI), reason='needs fonts/open-hei-stroke.psf')
 def test_chinese_text_with_cjk_font(tmp_path):
     from penplot.psf import load_font
@@ -210,6 +241,28 @@ def test_compose_warnings_survive_cache(tmp_path):
         assert warn['missing'] == {'é'} and any('textPath' in m for m in warn['messages'])
 
 
+@pytest.mark.skipif(not os.path.exists(HEI), reason='needs fonts/open-hei-stroke.psf')
+def test_compose_svg_uses_text_box_fonts_and_matches_family_lists(tmp_path):
+    res = _resolver(tmp_path)
+    res.files['f'] = _write(tmp_path, '<text x="10" y="20" font-family="Hei, sans-serif">中0</text>')
+
+    def render(**props):
+        warn = {'missing': set(), 'overflow': False, 'messages': []}
+        el = {'id': 's', 'type': 'svg', 'props': {'file_id': 'f', **props}}
+        ps = _element_paths(el, None, res, {}, None, warn)
+        return [p.coords for p in ps], warn['missing']
+
+    base, missing = render()
+    assert missing == {'中'}
+    roles, missing = render(font_roles={'zh': 'a'})
+    assert not missing and roles != base
+    mixed, missing = render(font_mix=[{'font_id': 'a', 'weight': 0}, {'font_id': 'b', 'weight': 1}])
+    assert not missing and mixed == roles
+    mapped, missing = render(text_font_map={'"Hei",sans-serif': 'a'})
+    assert not missing and mapped != roles
+    assert render(text_font_map={'hei': 'a'}) == (mapped, set())
+
+
 def test_import_endpoint_lists_text_runs_and_render(client):
     svg = (SVG % ('<path d="M0 0 L40 20" stroke="black"/>'
                   '<text x="10" y="30" font-family="Microsoft YaHei" font-size="8">你好 <tspan font-size="4">Hi</tspan></text>'
@@ -233,3 +286,18 @@ def test_import_endpoint_lists_text_runs_and_render(client):
     assert set('你好') <= set(pg['warnings']['missing_glyphs'])       # builtin font lacks CJK
     r = client.post('/api/v1/projects/%s/render' % p['id'], json={}, headers=H)
     assert r.json()['pages'][0]['stats'] == pg['stats']
+
+
+def test_import_renders_cjk_and_formula_with_automatic_font(client):
+    svg = (SVG % ('<text x="10" y="20" font-family="Microsoft YaHei, SimHei, sans-serif">'
+                  '样品 y = 0.5151x − 0.0004　R² ± √</text>'
+                  '<path d="M10 30 H50" stroke="black" stroke-dasharray="5,4"/>')).encode('utf-8')
+    r = client.post('/api/v1/import/svg', files={'file': ('chart.svg', svg, 'image/svg+xml')}, headers=H)
+    assert r.status_code == 201, r.text
+    assert r.json()['paths'] == 5
+    doc = {'name': 'chart', 'pages': [{'id': 'p1', 'elements': [
+        {'id': 's', 'type': 'svg', 'props': {'file_id': r.json()['file']['id']}}]}]}
+    p = client.post('/api/v1/projects', json={'name': 'chart', 'doc': doc}, headers=H).json()
+    r = client.post('/api/v1/projects/%s/render' % p['id'], json={}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()['pages'][0]['warnings']['missing_glyphs'] == []

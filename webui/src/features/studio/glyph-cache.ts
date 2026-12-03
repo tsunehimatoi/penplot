@@ -394,8 +394,7 @@ export function pickFontForChar(
 
   if (fontMix && fontMix.length > 0) {
     const valid = fontMix.filter((m) => m.font_id && (m.weight ?? 1) > 0)
-    const withGlyph = valid.filter((m) => hasCachedGlyph(m.font_id, ch))
-    const candidates = withGlyph.length > 0 ? withGlyph : valid
+    const candidates = valid.filter((m) => hasCachedGlyph(m.font_id, ch))
     if (candidates.length === 1) {
       const fid = candidates[0].font_id
       return { fontId: fid, ...getCachedGlyph(fid, ch) }
@@ -417,6 +416,9 @@ export function pickFontForChar(
       }
       const picked = candidates[lo].font_id
       return { fontId: picked, ...getCachedGlyph(picked, ch) }
+    }
+    if (valid.some((m) => !fontCache.get(m.font_id)?.glyphs.has(ch))) {
+      return { fontId: primary, ...getCachedGlyph(primary, ch), pending: true }
     }
   }
 

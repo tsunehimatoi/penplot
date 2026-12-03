@@ -254,7 +254,7 @@ function normalizeEmptyParagraph(el: Element): void {
 }
 
 /** Normalize browser contentEditable DOM HTML into clean semantic HTML compatible with backend _RichHTMLParser. */
-export function normalizeEditorHtml(rawHtml: string): string {
+export function normalizeEditorHtml(rawHtml: string, { discardLoneEmptyList = false } = {}): string {
   if (!rawHtml.trim()) return ''
   const sanitized = sanitizePastedHtml(rawHtml)
   if (!sanitized) return ''
@@ -329,15 +329,11 @@ export function normalizeEditorHtml(rawHtml: string): string {
     }
   }
 
-  // Single empty <p><br></p> without alignment represents a cleared/empty textbox
-  if (
-    body.children.length === 1 &&
-    body.firstElementChild?.tagName.toLowerCase() === 'p' &&
-    !body.firstElementChild.getAttribute('style') &&
-    isEmptyBlockNode(body.firstElementChild) &&
-    body.firstElementChild.querySelectorAll('br').length <= 1
-  ) {
-    return ''
+  const onlyBlock = body.childNodes.length === 1 ? body.firstElementChild : null
+  if (onlyBlock) {
+    if (discardLoneEmptyList && isEmptyList(onlyBlock)) return ''
+    if (onlyBlock.matches('p:not([style])') && isEmptyBlockNode(onlyBlock) &&
+        onlyBlock.querySelectorAll('br').length <= 1) return ''
   }
 
   return body.innerHTML.trim()
@@ -782,6 +778,8 @@ export function WysiwygSurface({
   const sourceRef = externalSourceRef ?? localSourceRef
   const editorRef = React.useRef<HTMLDivElement>(null)
   const composingRef = React.useRef(false)
+  const deletingSelectionRef = React.useRef(false)
+  const clearedListNodesRef = React.useRef<Node[]>([])
   const lastEmittedHtmlRef = React.useRef<string | null>(null)
   const hydratedNodeRef = React.useRef<HTMLDivElement | null>(null)
   const savedRangeRef = React.useRef<Range | null>(null)
@@ -837,6 +835,7 @@ export function WysiwygSurface({
     if (hydratedNodeRef.current === ed && (lastEmittedHtmlRef.current === externalVisualHtml || (fmt === 'html' && lastEmittedHtmlRef.current === text))) {
       return
     }
+    clearedListNodesRef.current = []
     hydrateEditorDom(ed, externalVisualHtml)
     hydratedNodeRef.current = ed
     lastEmittedHtmlRef.current = externalVisualHtml
@@ -871,11 +870,39 @@ export function WysiwygSurface({
     return () => document.removeEventListener('selectionchange', onSelectionChange)
   }, [mode])
 
-  const emitVisualDom = React.useCallback((coalesce = false) => {
+  React.useEffect(() => {
+    const ed = editorRef.current
+    if (mode !== 'visual' || !ed) return
+    const onBeforeInput = (event: InputEvent) => {
+      const range = getSelectionInside(ed)
+      const nodes = clearedListNodesRef.current
+      deletingSelectionRef.current = event.inputType === 'historyRedo'
+        ? nodes.some((node) => ed.contains(node))
+        : event.inputType.startsWith('delete') && !!range && !range.collapsed
+      if (event.inputType === 'historyUndo') {
+        // The browser's undo entry still refers to the list nodes it edited.
+        if (!ed.hasChildNodes()) ed.append(...nodes)
+      } else if (event.inputType !== 'historyRedo') {
+        clearedListNodesRef.current = []
+      }
+    }
+    ed.addEventListener('beforeinput', onBeforeInput)
+    return () => {
+      ed.removeEventListener('beforeinput', onBeforeInput)
+      deletingSelectionRef.current = false
+      clearedListNodesRef.current = []
+    }
+  }, [mode])
+
+  const emitVisualDom = React.useCallback((coalesce = false, discardLoneEmptyList = false) => {
     const ed = editorRef.current
     if (!ed) return
-    const normalized = normalizeEditorHtml(ed.innerHTML)
+    if (!coalesce) clearedListNodesRef.current = []
+    const normalized = normalizeEditorHtml(ed.innerHTML, { discardLoneEmptyList })
     if (normalized === '' && ed.innerHTML !== '' && !composingRef.current) {
+      if (discardLoneEmptyList && ed.querySelector('ol, ul')) {
+        clearedListNodesRef.current = [...ed.childNodes]
+      }
       ed.innerHTML = ''
     }
     lastEmittedHtmlRef.current = normalized
@@ -1551,9 +1578,12 @@ export function WysiwygSurface({
               emitVisualDom(true)
             }}
             onInput={() => {
+              const deletingSelection = deletingSelectionRef.current
+              deletingSelectionRef.current = false
               if (!composingRef.current && editorRef.current) {
                 commitTypedFormula(editorRef.current)
-                emitVisualDom(true)
+                // Native deletion can leave an empty list item as the caret container.
+                emitVisualDom(true, deletingSelection)
               }
             }}
             onPaste={handleVisualPaste}

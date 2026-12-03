@@ -1,5 +1,5 @@
 /**
- * SVG element: how its <text> is drawn (text_mode / text_font_id / text_font_map / text_size_scale).
+ * SVG text mode, stroke font settings, and source font-family overrides.
  * Text runs come from the file's import metadata (GET /files/{id} → meta.text_runs); files imported before
  * text support have none, so the controls are shown anyway and the render tells the rest.
  */
@@ -11,6 +11,7 @@ import type { components } from '@/api/schema'
 import type { FileInfo, SvgElement } from '@/api/studio'
 import { useElementRender } from './canvas/element-view'
 import { Note, Row, Section, SegRow, SliderRow } from './inspector/controls'
+import { FontConfig } from './inspector/font-config'
 import { FontPicker } from './inspector/font-picker'
 import { studio } from './store'
 
@@ -19,7 +20,7 @@ type TextMode = 'font' | 'outline' | 'skip'
 
 export function SvgTextSection({ el }: { el: SvgElement }) {
   const p = el.props
-  const set = (patch: Record<string, unknown>) => studio.setProps(el.id, patch, 'svg-text')
+  const set = (patch: Record<string, unknown>, key = 'svg-text') => studio.setProps(el.id, patch, key)
   const file = useQuery({
     queryKey: qk.files.detail(p.file_id),
     queryFn: () => api.get<FileInfo>(`/files/${encodeURIComponent(p.file_id)}`),
@@ -64,10 +65,16 @@ export function SvgTextSection({ el }: { el: SvgElement }) {
       />
       {mode === 'font' ? (
         <>
-          <Row label="字体">
-            <FontPicker value={p.text_font_id} onChange={(v) => set({ text_font_id: v })} text={sample} />
-          </Row>
-          {families.length > 1
+          <FontConfig
+            fontId={p.text_font_id}
+            fontRoles={p.font_roles}
+            fontMix={p.font_mix}
+            text={sample}
+            onChange={({ font_id, ...patch }, key) => set(
+              font_id === undefined ? patch : { ...patch, text_font_id: font_id }, key,
+            )}
+          />
+          {families.length > 1 || Object.keys(map).length > 0
             ? families.map((fam) => (
                 <Row key={fam} label={<span className="truncate" title={fam}>{fam}</span>}>
                   <FontPicker value={map[fam] ?? p.text_font_id} onChange={(v) => setMap(fam, v === p.text_font_id ? null : v)} text={runs.filter((x) => x.font_family === fam).map((x) => x.content).join('')} />
@@ -75,6 +82,10 @@ export function SvgTextSection({ el }: { el: SvgElement }) {
               ))
             : null}
           <SliderRow label="字号缩放" value={p.text_size_scale ?? 1} onChange={(v) => set({ text_size_scale: v })} min={0.3} max={3} step={0.05} unit="×" />
+          <SegRow label="缺字时" value={p.missing_glyph ?? 'box'} onChange={(v) => set({ missing_glyph: v })} options={[
+            { value: 'box', label: '画方框' },
+            { value: 'skip', label: '跳过' },
+          ]} />
           {r?.status === 'ok' && r.missing?.length ? (
             <Note tone="orange">缺字 {r.missing.length} 个：{r.missing.slice(0, 12).join('')}，换一个覆盖更全的字体</Note>
           ) : null}

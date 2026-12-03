@@ -7,7 +7,7 @@ Pipeline: text + gfont stroke font -> per-char Path entities in pixel coords
 """
 import random
 
-from .font_resolver import FontResolver
+from .font_resolver import FontResolver, SCRIPT_SCALE, SUBSCRIPT_OFFSET
 from .geometry import Path, Affine2D, bbox_of, translate_all, scale_all, rotate_all_around
 from .settings import AxesSettings
 from .text_spacing import SPACE_WIDTH_EM
@@ -164,8 +164,6 @@ class TextDocument:
         self.missing_glyph = 'box'
 
     # helpers -----------------------------------------------------
-    def _pick_font(self, ch):
-        return self._font_resolver.pick(ch, self.rng)
     def _mm2px(self, mm):
         return mm * 0.03937008 * (self.settings.dpi if self.settings else 96)
 
@@ -186,10 +184,13 @@ class TextDocument:
         if ch in '\n\f':
             return None, line_height * 0.5
         baseline = line_height * 0.75 * fs.baseLine
-        font = self._pick_font(ch)
-        g = font.glyph(ch)
+        font, g, synthetic_subscript = self._font_resolver.pick_glyph(ch, self.rng)
         if g is not None and g.ops:
-            scale = line_height / font.size * self._rand(fs.randomFontSize) * self.text_size
+            size = self.text_size
+            if synthetic_subscript:
+                size *= SCRIPT_SCALE
+                baseline += line_height * SUBSCRIPT_OFFSET
+            scale = line_height / font.size * self._rand(fs.randomFontSize) * size
             p = Path(g.coords, g.ops)
             aff = Affine2D()
             aff.pre_scale(scale * self._rand(fs.randomXScale),
@@ -208,7 +209,7 @@ class TextDocument:
             # advance stored on the glyph (psf v1.1 from TTF conversion)
             # overrides the bbox guess with the real advance width
             if getattr(g, 'advance', None):
-                adv = g.advance * (line_height / font.size) * self.text_size
+                adv = g.advance * (line_height / font.size) * size
             if fs.is_special_char(ch):
                 shift += self._mm2px(fs.widthAdd)
                 adv += shift

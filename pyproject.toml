@@ -39,11 +39,13 @@ include = ["penplot*"]
 "penplot.web" = ["migrations/*.sql", "static/**/*"]
 "penplot._native_generated" = ["Cargo.toml", "Cargo.lock", "README.md", "src/*.rs", "*.dll", "*.so", "*.dylib"]
 
-# Seed profile + built-in papers/templates/samples live at the repo root
-# (configs/, seed/). A wheel installs them under <prefix>/share/penplot, where
+# The seed assets and the SVG fallback font live at the repo root.
+# A wheel installs them under <prefix>/share/penplot, where
 # penplot.web.config looks when the repo copy is absent.
 [tool.setuptools.data-files]
 "share/penplot/configs" = ["configs/grbl-zpen.json"]
+"share/penplot/fonts" = ["fonts/open-hei-stroke.psf"]
+"share/penplot/fonts/LICENSES" = ["fonts/LICENSES/OFL-Noto-CJK.txt"]
 "share/penplot/seed" = ["seed/papers.json"]
 "share/penplot/seed/templates" = ["seed/templates/*.json"]
 "share/penplot/seed/templates/previews" = ["seed/templates/previews/*"]

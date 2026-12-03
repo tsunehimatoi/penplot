@@ -454,7 +454,10 @@ export function elementKey(el: Element, paper: PaperBase, vars: Record<string, s
   const textRenderKey = el.type === 'flow_text' || el.type === 'text'
     ? `text-layout-v9|${el.props.seed == null ? el.id : ''}|`
     : ''
-  return `${textRenderKey}${el.type}|${JSON.stringify(el.props)}|${p}|${usesVars ? JSON.stringify(vars) : ''}`
+  const svgRenderKey = el.type === 'svg'
+    ? `svg-layout-v2|${el.props.text_seed == null && (el.props.font_mix?.length || el.props.text_jitter) ? el.id : ''}|`
+    : ''
+  return `${textRenderKey}${svgRenderKey}${el.type}|${JSON.stringify(el.props)}|${p}|${usesVars ? JSON.stringify(vars) : ''}`
 }
 
 export function variableValues(doc: ProjectDoc): Record<string, string> {

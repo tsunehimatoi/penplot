@@ -36,12 +36,17 @@ def _arc(cx: float, cy: float, rx: float, ry: float, a0: float, a1: float, em: f
     return p
 
 
-def _symbol_paths(name: str, em: float) -> Optional[tuple[list[Path], float]]:
+def math_symbol_paths(name: str, em: float) -> Optional[tuple[list[Path], float]]:
     """Return (paths, advance_mm) with baseline at y=0 (y-down) for LaTeX symbols."""
     if name == 'circ':
         return ([_arc(0.20, -0.23, 0.12, 0.12, 0, math.tau, em, 16)], 0.4 * em)
     if name == '°':
         return ([_arc(0.18, -0.59, 0.10, 0.10, 0, math.tau, em, 16)], 0.35 * em)
+    if name == '−':
+        return ([_poly([(0.10, -0.30), (0.58, -0.30)], em)], 0.68 * em)
+    if name == '√':
+        return ([_poly([(0.04, -0.30), (0.17, -0.36), (0.31, 0.0), (0.52, -0.76), (0.78, -0.76)], em)],
+                0.84 * em)
     if name in ('pm', '±'):
         return ([
             _poly([(0.10, -0.35), (0.58, -0.35)], em),
@@ -452,7 +457,7 @@ def _layout_node(node, em: float, glyph_fn: GlyphFn, display: bool) -> _MBox:
         if not node.text:
             return _MBox([], 0.0, 0.1 * em, 0.0)
         if node.is_cmd:
-            sym = _symbol_paths(node.text, em)
+            sym = math_symbol_paths(node.text, em)
             if sym is not None:
                 ps, adv = sym
                 bb = bbox_of(ps)
@@ -462,7 +467,7 @@ def _layout_node(node, em: float, glyph_fn: GlyphFn, display: bool) -> _MBox:
             # Fallback: draw command text
             return _layout_node(_MRow([_MSym(c) for c in node.text]), em, glyph_fn, display)
         # Check single-stroke symbol override for unicode math chars
-        sym = _symbol_paths(node.text, em)
+        sym = math_symbol_paths(node.text, em)
         if sym is not None:
             ps, adv = sym
             bb = bbox_of(ps)

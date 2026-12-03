@@ -20,7 +20,7 @@ export function PaperSlipped({ job, disabled }: { job: Job; disabled?: boolean }
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 rounded-md bg-orange/10 px-3 py-2">
-        <p className="min-w-0 flex-1 text-footnote text-on-tint-orange">纸被碰歪了？可以重新对准后接着写；或者停止后从第 {(job.acked_line ?? 0).toLocaleString()} 行续写。</p>
+        <p className="min-w-0 flex-1 text-footnote text-on-tint-orange">纸被碰歪了？重新对准后就可以继续写。</p>
         <Button size="sm" variant="gray" disabled={disabled} onClick={() => setOpen(true)}>
           纸滑了…
         </Button>

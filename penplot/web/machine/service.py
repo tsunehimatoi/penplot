@@ -11,6 +11,7 @@ import errno
 import glob
 import logging
 import os
+import secrets
 import threading
 import time
 
@@ -86,7 +87,7 @@ class MachineService:
         self.manual_disconnect = False
         self.origin_valid = False
         self.z_valid = False
-        self.origin_epoch = 0
+        self.origin_epoch = secrets.randbits(48)  # saved jobs can outlive the service process
         self.pen_state = 'unknown'
         self.last_alarm = None
         self.estopping = False
@@ -265,7 +266,9 @@ class MachineService:
     def _on_event(self, ev):
         """RX thread: O(1) work, discrete events to the loop."""
         t = ev.type
-        if t == 'alarm':
+        if t == 'status' and not self.estopping:
+            self.ctx.jobs.record_position(self.ctrl)
+        elif t == 'alarm':
             job = self.ctx.jobs.active
             self.last_alarm = _alarm_info(ev.data, job.id if job else None)
             if self.last_alarm['code'] in (1, 2, 3, 6, 7, 8, 9, 10):
@@ -279,8 +282,11 @@ class MachineService:
             if self._banners > 1 and not self.estopping and not self._expect_banner:
                 # unexpected banner = MCU reset (DTR, brown-out, foreign 0x18)
                 self._invalidate_origin()
-                self.bus.publish_threadsafe('notice', {'level': 'warning', 'code': 'origin_invalid',
-                                                       'message': '机器已复位，请抬笔并重新设零'})
+                if self.ctx.jobs.active is None:
+                    self.bus.publish_threadsafe('notice', {'level': 'warning', 'code': 'origin_invalid',
+                                                           'message': '机器已复位，请抬笔并重新设零'})
+                else:
+                    self.ctx.jobs.on_controller_reset()
         elif t == 'disconnected':
             if ev.data not in ('closed',):
                 self.bus.publish_threadsafe('notice', {'level': 'error', 'code': 'disconnected',
@@ -1010,6 +1016,8 @@ class MachineService:
         end = time.time() + 1.5
         while time.time() < end:
             st = c.query_status(0.15) or ''
+            if st and not st.startswith('Alarm'):
+                self.ctx.jobs.record_position(c)
             if st.startswith('Hold:0') or st.startswith('Idle') or st.startswith('Alarm'):
                 reached = not st.startswith('Alarm')
                 break

@@ -2,6 +2,8 @@
 
 import random
 
+import pytest
+
 from penplot.compose import flow_text_pages, text_box_paths
 from penplot.font_resolver import FontResolver, char_category
 from penplot.geometry import Path
@@ -141,3 +143,23 @@ def test_post_builtin_glyphs_batch(app):
             assert isinstance(g['x0'], (int, float))
             assert isinstance(g['w'], (int, float)) and g['w'] > 0
             assert isinstance(g['path_d'], str) and len(g['path_d']) > 0
+
+
+def test_text_box_prefers_native_subscripts_and_synthesizes_missing_ones():
+    res = _MockResources({
+        'primary': _MockFont('primary', ''),
+        'en': _MockFont('en', '23'),
+        'fallback': _MockFont('fallback', '₂'),
+    })
+    warn = {'missing': set(), 'overflow': False}
+    paths = text_box_paths({'id': 't1', 'props': {
+        'text': '23₂₃',
+        'font_mix': [{'font_id': 'primary'}],
+        'font_roles': {'en': 'en', 'fallback': 'fallback'},
+        'missing_glyph': 'skip',
+    }}, res, {}, Settings(), warn)
+    regular_two, regular_three, native, synthesized = [path.bbox() for path in paths]
+    assert not warn['missing']
+    assert native[1::2] == regular_two[1::2]
+    assert synthesized[3] - synthesized[1] == pytest.approx((regular_three[3] - regular_three[1]) * 0.68)
+    assert synthesized[1] > regular_three[1]

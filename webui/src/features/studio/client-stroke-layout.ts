@@ -72,6 +72,8 @@ const NO_LINE_START = new Set([
   ',', '，', ';', '；', '.', '。', '!', '！', '?', '？', '>', '》',
   '}', ']', '】', ')', '）', '、', '…', '"', '°', '%', '：', ':', '\n',
 ])
+const SCRIPT_SCALE = 0.68
+const SUBSCRIPT_OFFSET = 0.16
 
 const VAR_RE = /\{\{\s*([^{}\s]+)\s*\}\}/g
 const BARE_MATH_RE = new RegExp(BARE_TEX_SOURCE)
@@ -593,8 +595,8 @@ function buildGlyphItem(
   opts: LayoutOpts,
 ): RichItem {
   const fs = opts.jitter
-  const baseline = lineH * 0.75 * (fs.baseLine ?? 1)
-  const effSize = opts.textSize * scaleMult
+  let baseline = lineH * 0.75 * (fs.baseLine ?? 1)
+  let effSize = opts.textSize * scaleMult
 
   const spaceWidth = spacingWidthEm(ch)
   if (spaceWidth !== undefined) {
@@ -602,7 +604,20 @@ function buildGlyphItem(
     const step = spaceWidth === 0 ? 0 : adv + opts.charSpace + opts.pageSpace * randPair(fs.randomSpace, opts.rng, 1)
     return { segs: [], adv, step, isSpace: true, underline, strike }
   }
-  const picked = pickFontForChar(ch, opts.primaryFontId, opts.fontRoles, opts.fontMix, opts.rng)
+  const { primaryFontId, fontRoles, fontMix, rng } = opts
+  let picked = pickFontForChar(ch, primaryFontId, fontRoles, fontMix, rng)
+  let syntheticSubscript = false
+  const digit = ch.charCodeAt(0) - 0x2080
+  if (digit >= 0 && digit <= 9 && !picked.pending && !picked.glyph?.segs.length) {
+    // The glyph cache preloads ASCII digits for every selected font.
+    const fallback = pickFontForChar(String(digit), primaryFontId, fontRoles, fontMix, rng)
+    if (fallback.glyph?.segs.length || fallback.pending) {
+      picked = fallback
+      syntheticSubscript = true
+      effSize *= SCRIPT_SCALE
+      baseline += lineH * SUBSCRIPT_OFFSET
+    }
+  }
   const g = picked.glyph
 
   if (g && g.segs.length > 0) {
@@ -653,7 +668,7 @@ function buildGlyphItem(
       adv += shift
     }
     const yOff = baseline + jY
-    const preserveAdvance = opts.preserveLatinSpacing && /^[A-Za-z0-9]$/.test(ch)
+    const preserveAdvance = opts.preserveLatinSpacing && (syntheticSubscript || /^[A-Za-z0-9]$/.test(ch))
     for (let sIdx = 0; sIdx < transformedSegs.length; sIdx++) {
       const dst = transformedSegs[sIdx]
       for (let i = 0; i < dst.length; i += 2) {
@@ -715,8 +730,8 @@ function buildCharRunItem(ch: string, run: TextRun, lineH: number, scaleMult: nu
     return { segs: [], atomic: true, adv, step: adv + opts.charSpace + opts.pageSpace,
       isSpace: false, underline: false, strike: false }
   }
-  const sc = scaleMult * (run.sup || run.sub ? 0.68 : 1.0)
-  const yShift = run.sup ? -lineH * 0.22 : run.sub ? lineH * 0.16 : 0
+  const sc = scaleMult * (run.sup || run.sub ? SCRIPT_SCALE : 1.0)
+  const yShift = run.sup ? -lineH * 0.22 : run.sub ? lineH * SUBSCRIPT_OFFSET : 0
   const item = buildGlyphItem(ch, lineH, sc, !!run.italic, !!run.underline, !!run.strike, true, opts)
   if (yShift) {
     for (const seg of item.segs) {

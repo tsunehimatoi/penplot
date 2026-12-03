@@ -5445,12 +5445,15 @@ export interface components {
             text_mode: "font" | "outline" | "skip";
             /**
              * Text Font Id
-             * @description stroke font for SVG text; null = app default font
+             * @description stroke font for SVG text; null = automatic font
              */
             text_font_id?: string | null;
+            /** Font Mix */
+            font_mix?: components["schemas"]["FontMixEntry"][] | null;
+            font_roles?: components["schemas"]["FontRoles"] | null;
             /**
              * Text Font Map
-             * @description SVG font-family name (case-insensitive) -> font id; unmapped families use text_font_id
+             * @description SVG font-family name or list (case-insensitive) -> primary stroke font id
              */
             text_font_map?: {
                 [key: string]: string;

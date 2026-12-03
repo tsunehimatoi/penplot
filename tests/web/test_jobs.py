@@ -1,8 +1,11 @@
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from conftest import H, gcode_file, job_wait, make_app, square_gcode, wait_for
+from penplot.machine.grbl import jnum
+from penplot.web.db import jload
 
 
 def _job(c, text=None, start=True, **kw):
@@ -53,8 +56,12 @@ def test_job_runs_to_done_and_events(client, app):
     assert r.status_code == 201
     nj = r.json()
     assert nj['status'] == 'queued' and nj['source']['retry_of'] == j['id']
+    assert nj['name'] == j['name'] + '（续写）'
     lines = client.get('/api/v1/jobs/%s/gcode' % nj['id']).text.split('\r\n')
     assert lines[0] == 'G1G90 Z0.0F5000' and lines[2] == 'G90'
+    original = client.get('/api/v1/jobs/%s/gcode' % j['id']).text.split('\r\n')
+    suffix = original[19:]
+    assert lines[-len(suffix):] == suffix
 
 
 def test_pause_soft_resume(client, app):
@@ -175,12 +182,25 @@ def test_alarm_fails_job_and_unlock(client, app):
 def test_unplug_fails_job_and_reconnects(client, app):
     j = _job(client, square_gcode(80))
     wait_for(lambda: client.get('/api/v1/jobs/' + j['id']).json()['acked_line'] > 10)
+    wait_for(lambda: app.state.ctx.jobs.active.last_position is not None)
     app.state.ctx.machine.ctrl.ser.unplug()
     done = job_wait(client, j['id'])
     assert done['status'] == 'failed' and done['reason'] == 'serial_lost'
     # the supervisor reconnects the (fake) port
     st = wait_for(lambda: (lambda s: s if s['connected'] else None)(client.get('/api/v1/machine/status').json()), 15)
     assert st['origin_valid'] is False
+    org = jload(app.state.ctx.jobs._row(j['id'])['origin'])
+    saved = org['last_position']
+    new = client.post('/api/v1/jobs/%s/retry' % j['id'], json={'from_line': 1}, headers=H)
+    assert new.status_code == 201 and new.json()['source']['from_line'] == 1, new.text
+    before = len(app.state.ctx.machine.ctrl.ser.received_lines)
+    started = client.post('/api/v1/jobs/%s/start' % new.json()['id'], headers=H)
+    assert started.status_code == 200, started.text
+    assert job_wait(client, new.json()['id'], timeout=30)['status'] == 'done'
+    fake = app.state.ctx.machine.ctrl.ser
+    coords = ''.join(f'{axis}{jnum(value)}' for axis, value in zip('XYZ', saved))
+    assert fake.received_lines[before] == 'G21 G90 G10 L20 P0 ' + coords
+    assert fake.wpos == pytest.approx([0, 0, 0])
 
 
 def test_manual_controls(client, app):
@@ -236,7 +256,7 @@ def test_queue_frame_patch_delete_batch(client, app):
     assert client.delete('/api/v1/files/' + f['file']['id'], headers=H).status_code == 204
 
 
-def test_crash_recovery_marks_failed(tmp_path):
+def test_crash_recovery_allows_continuation_from_legacy_checkpoint(tmp_path):
     app = make_app(tmp_path)
     with TestClient(app) as c:
         f = gcode_file(c, square_gcode(3))
@@ -246,6 +266,13 @@ def test_crash_recovery_marks_failed(tmp_path):
     with TestClient(app2) as c:
         j2 = c.get('/api/v1/jobs/' + j['id']).json()
         assert j2['status'] == 'failed' and j2['reason'] == 'process_crash' and j2['can_retry_from'] == 1
+        assert c.post('/api/v1/machine/connect', json={'port': 'test-serial'}, headers=H).status_code == 200
+        retry = c.post('/api/v1/jobs/%s/retry' % j['id'], json={'from_line': j2['can_retry_from']}, headers=H)
+        assert retry.status_code == 201, retry.text
+        jid = retry.json()['id']
+        started = c.post('/api/v1/jobs/%s/start' % jid, headers=H)
+        assert started.status_code == 200, started.text
+        assert job_wait(c, jid)['status'] == 'done'
 
 
 def test_start_zeroes_z_when_pen_confirmed_up(client, app):

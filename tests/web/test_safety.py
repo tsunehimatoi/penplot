@@ -118,7 +118,7 @@ def test_retry_does_not_rezero_and_checks_epoch(client, app):
     nj2 = client.post('/api/v1/jobs/%s/retry' % j['id'], json={'from_line': 10}, headers=H).json()
     client.post('/api/v1/machine/zero', json={'axes': 'xy'}, headers=H)
     r = client.post('/api/v1/jobs/%s/start' % nj2['id'], headers=H)
-    assert r.status_code == 409 and r.json()['error']['code'] == 'origin_invalid'
+    assert r.status_code == 409 and r.json()['error']['code'] == 'position_changed'
 
 
 # ---------------------------------------------------------------- P7 / P8
@@ -229,18 +229,32 @@ def test_fake_faults_garbage_and_slow_acks_complete(client, app):
     assert job_wait(client, j['id'], timeout=60)['status'] == 'done'
 
 
-def test_spontaneous_reset_invalidates_origin_and_recovery_steps(client, app):
+@pytest.mark.parametrize('with_alarm', [True, False])
+def test_spontaneous_reset_offers_continuation_without_zeroing(client, app, with_alarm):
     fake = app.state.ctx.machine.ctrl.ser
     j = _job(client, square_gcode(80)).json()
     wait_for(lambda: client.get('/api/v1/jobs/' + j['id']).json()['acked_line'] > 10)
-    fake.inject('reset_in_motion')
+    if with_alarm:
+        fake.trigger_alarm(3)
+    fake.inject('reset')
     done = job_wait(client, j['id'])
-    assert done['status'] == 'failed' and done['reason'].startswith('alarm')
+    assert done['status'] == 'failed'
+    assert done['reason'] == ('alarm:3' if with_alarm else 'controller_reset')
     rec = client.get('/api/v1/machine/recovery').json()
-    assert not rec['ok'] and 'origin_invalid' in rec['reasons']
+    assert not rec['ok']
     ids = [s['id'] for s in rec['steps']]
-    assert 'unlock' in ids and 'zero' in ids
-    assert fake.state == 'Alarm'
+    assert ('unlock' in ids) == with_alarm
+    assert 'retry' in ids and 'zero' not in ids
+    if with_alarm:
+        assert fake.state == 'Alarm'
+        assert client.post('/api/v1/machine/unlock', headers=H).status_code == 200
+    step = next(s for s in rec['steps'] if s['id'] == 'retry')
+    resumed = client.post(step['action']['path'], json=step['action']['body'], headers=H)
+    assert resumed.status_code == 201, resumed.text
+    jid = resumed.json()['id']
+    start = client.post('/api/v1/jobs/%s/start' % jid, headers=H)
+    assert start.status_code == 200, start.text
+    assert job_wait(client, jid, timeout=30)['status'] == 'done'
 
 
 def test_estop_during_teletype_and_double_estop(client, app):

@@ -1,12 +1,9 @@
 /** 重启服务: confirm → POST /system/restart → full-screen overlay polling /system/health until back. */
-import { ArrowUpToLine, CircleCheck, Crosshair, ListRestart, RotateCw, TriangleAlert } from 'lucide-react'
-import * as React from 'react'
+import { CircleCheck, RotateCw, TriangleAlert } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { useNavigate } from 'react-router-dom'
 import { api } from '@/api/client'
-import { penUp } from '@/api/machine'
-import { useLive } from '@/api/store'
 import { queryClient } from '@/api/query'
 import { restartService, type Health } from '@/api/system'
 import { Button, Spinner } from '@/components/ui'
@@ -27,7 +24,7 @@ export function useRestart() {
   const start = async () => {
     const ok = await confirm({
       title: '重启 PenPlot 服务？',
-      description: '页面会断开大约 30 秒，然后自动重新连接。控制板也会跟着复位，原点会丢失，之后要抬笔并重新设原点。',
+      description: '页面会断开大约 30 秒，然后自动重新连接。正在写的任务会中断，重连后可在任务页续写。',
       confirmLabel: '重启',
       destructive: true,
     })
@@ -107,86 +104,21 @@ export function useRestart() {
   return { start, overlay, busy: phase !== 'idle' }
 }
 
-/** After a restart the controller was reset: pen up → back to origin (if still valid) → resume in /jobs. */
 function Recovery({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
-  const machine = useLive((s) => s.machine)
-  const connected = !!machine?.connected
-  const originValid = !!machine?.origin_valid
-  const [done, setDone] = React.useState<{ up?: boolean; home?: boolean }>({})
-  const [busy, setBusy] = React.useState<'up' | 'home' | null>(null)
-  const run = async (k: 'up' | 'home') => {
-    setBusy(k)
-    try {
-      if (k === 'up') await penUp()
-      else await api.post('/machine/goto-origin', {})
-      setDone((d) => ({ ...d, [k]: true }))
-    } catch (e) {
-      const m = errParts(e, k === 'up' ? '没能抬笔' : '没能回到原点')
-      toast.error(m.title, { description: m.description })
-    } finally {
-      setBusy(null)
-    }
-  }
-  const go = (to: string) => {
-    onClose()
-    navigate(to)
-  }
   return (
-    <div className="flex w-full max-w-md flex-col items-stretch gap-4 text-left">
-      <div className="flex flex-col items-center gap-2 text-center">
-        <CircleCheck className="size-12 text-green" strokeWidth={1.75} aria-hidden />
-        <h2 className="text-title2 text-label">服务已恢复</h2>
-        <p className="text-subheadline text-secondary-label">控制板刚才也复位了。按下面的顺序把机器恢复到可以继续写的状态。</p>
+    <>
+      <CircleCheck className="size-12 text-green" strokeWidth={1.75} aria-hidden />
+      <h2 className="text-title2 text-label">服务已恢复</h2>
+      <div className="flex gap-2">
+        <Button onClick={onClose}>关闭</Button>
+        <Button variant="filled" onClick={() => {
+          onClose()
+          navigate('/jobs')
+        }}>
+          打开任务
+        </Button>
       </div>
-      <ol className="flex flex-col overflow-hidden rounded-lg bg-bg-grouped-secondary shadow-sm [&>*+*]:hairline-t">
-        <Step n={1} icon={ArrowUpToLine} title="抬笔" desc={connected ? '先把笔抬起来，避免移动时划到纸。' : '机器还没连上，连上后再抬笔。'} ok={done.up}>
-          <Button size="sm" loading={busy === 'up'} disabled={!connected || !!busy} onClick={() => run('up')}>
-            抬笔
-          </Button>
-        </Step>
-        <Step
-          n={2}
-          icon={Crosshair}
-          title="回到原点"
-          desc={originValid ? '原点还在，笔会回到开始写字的位置。' : '原点已经丢失：到「控制」把笔移到要写内容的左上角，再设为原点。'}
-          ok={done.home}
-        >
-          {originValid ? (
-            <Button size="sm" loading={busy === 'home'} disabled={!connected || !!busy} onClick={() => run('home')}>
-              回到原点
-            </Button>
-          ) : (
-            <Button size="sm" onClick={() => go('/machine')}>
-              去设原点
-            </Button>
-          )}
-        </Step>
-        <Step n={3} icon={ListRestart} title="续写" desc="被打断的任务可以在「任务」里从中断的那一行继续写。">
-          <Button size="sm" onClick={() => go('/jobs')}>
-            打开任务
-          </Button>
-        </Step>
-      </ol>
-      <Button variant="filled" size="lg" onClick={onClose}>
-        完成
-      </Button>
-    </div>
-  )
-}
-
-function Step({ n, icon: Icon, title, desc, ok, children }: { n: number; icon: typeof CircleCheck; title: string; desc: string; ok?: boolean; children: React.ReactNode }) {
-  return (
-    <li className="flex min-h-14 items-center gap-3 px-4 py-2.5">
-      <span className={ok ? 'flex size-7 shrink-0 items-center justify-center rounded-full bg-green text-white' : 'flex size-7 shrink-0 items-center justify-center rounded-full bg-fill text-footnote font-semibold text-secondary-label'}>
-        {ok ? <CircleCheck className="size-4" aria-label="已完成" /> : n}
-      </span>
-      <Icon className="size-5 shrink-0 text-accent" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className="text-body text-label">{title}</p>
-        <p className="text-footnote text-secondary-label">{desc}</p>
-      </div>
-      <div className="shrink-0">{children}</div>
-    </li>
+    </>
   )
 }

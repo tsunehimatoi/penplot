@@ -6,10 +6,14 @@ XML entity expansion is rejected before parsing (billion laughs).
 """
 import math
 import re
+from bisect import bisect_left, bisect_right
+from itertools import accumulate, pairwise
 
 from ..geometry import Path, bbox_of
 
 PX_MM = 25.4 / 96.0
+SVG_LAYOUT_VERSION = 2
+MAX_DASH_INTERVALS = 100_000
 _HAS_TEXT = re.compile(rb'<(?:[\w-]+:)?(?:text|flowRoot)[\s>/]')
 
 
@@ -44,7 +48,8 @@ def load_svg(path, tol_mm=0.1, layers=None, stroke_filter=None, units='auto', te
 
     text: None = do not draw <text> (metadata only; bbox_mm then includes a
     font-independent estimate of the text). Otherwise a dict: mode
-    'font'|'outline'|'skip', font_for(families)->stroke font, size_scale,
+    'font'|'outline'|'skip', font_for(families)->stroke font or
+    font_resolver_for(families)->FontResolver, size_scale,
     fonts_set (layout.FontsSet|None), rng, missing (set, filled), messages
     (list, filled), missing_glyph 'box'|'skip'."""
     try:
@@ -52,17 +57,18 @@ def load_svg(path, tol_mm=0.1, layers=None, stroke_filter=None, units='auto', te
     except ImportError:
         raise ImportError('svgelements not installed')
     _check_safe(path)
-    svg = se.SVG.parse(path, reify=True, ppi=96.0)
+    svg = se.SVG.parse(path, reify=False, ppi=96.0)
     k = UNIT_MM.get(units or 'auto', PX_MM)
+    tol_px = max(0.01, tol_mm / k)
     has_size = bool(svg.values.get('width')) and any(u in str(svg.values.get('width')) for u in
                                                      ('mm', 'cm', 'in', 'pt', 'pc'))
     if units not in (None, 'auto', 'px') and has_size:
         k = PX_MM          # the file states its physical size: that wins
     out = []
     layer_names = []
-    tol_px = max(0.01, tol_mm / PX_MM)
-    del tol_px
-    tol_px = max(0.01, tol_mm / (UNIT_MM.get(units or 'auto', PX_MM)))
+    viewport = _viewport_size(svg)
+    diagonal = math.hypot(*viewport) / math.sqrt(2.0)
+    dash_budget = MAX_DASH_INTERVALS
     for el in svg.elements():
         if isinstance(el, se.Group):
             gid = el.values.get('inkscape:label') or el.values.get('id')
@@ -85,17 +91,39 @@ def load_svg(path, tol_mm=0.1, layers=None, stroke_filter=None, units='auto', te
             sp = se.Path(el)
         except Exception:
             continue
-        for sub in sp.as_subpaths():
-            pts = _flatten(se.Path(sub), tol_px)
-            if len(pts) < 2:
-                continue
-            p = Path()
-            p.move_to(pts[0][0] * k, pts[0][1] * k)
-            for x, y in pts[1:]:
-                p.line_to(x * k, y * k)
-            out.append(p)
+        pattern, offset = _dash_style(el.values, diagonal)
+        if pattern:
+            m = sp.transform
+            scale = max(math.hypot(m.a, m.b, m.c, m.d), 1e-9)
+            subpaths = [_flatten(sub, tol_px / scale) for sub in sp.as_subpaths()]
+            lengths = [list(accumulate((math.dist(a, b) for a, b in pairwise(pts)), initial=0.0))
+                       for pts in subpaths]
+            from .svg_text import parse_length
+            declared = parse_length(el.values.get('attributes', {}).get('pathLength'))
+            if declared and declared > 0:
+                ratio = sum(ds[-1] for ds in lengths) / declared
+                if ratio > 0 and math.isfinite(ratio):
+                    offset = (offset % sum(pattern)) * ratio
+                    pattern = [d * ratio for d in pattern]
+            period = sum(pattern)
+            for pts, ds in zip(subpaths, lengths):
+                if len(pts) < 2 or ds[-1] == 0:
+                    continue
+                periods = ds[-1] / period if period > 0 and math.isfinite(period) else math.inf
+                if not math.isfinite(periods) or math.ceil(periods + 2) * len(pattern) > dash_budget:
+                    raise SvgError('SVG 虚线过密，超出可绘制的路径数量')
+                dash_budget -= math.ceil(periods + 2) * len(pattern)
+                for dash in _dash_polylines(pts, ds, pattern, period, offset):
+                    out.append(_polyline(((m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f)
+                                          for x, y in dash), k))
+        else:
+            sp.reify()
+            for sub in sp.as_subpaths():
+                pts = _flatten(sub, tol_px)
+                if len(pts) >= 2:
+                    out.append(_polyline(pts, k))
     n_shapes = len(out)
-    blocks, twarn = _text_blocks(path, svg, layers, stroke_filter)
+    blocks, twarn = _text_blocks(path, svg, viewport, layers, stroke_filter)
     from . import svg_text as st
     mode = (text or {}).get('mode') or 'font'
     est = None
@@ -106,10 +134,11 @@ def load_svg(path, tol_mm=0.1, layers=None, stroke_filter=None, units='auto', te
     elif blocks and mode == 'font':
         msgs = text.get('messages')
         for b in blocks:
-            for p in st.layout_block(b, text['font_for'], size_scale=float(text.get('size_scale') or 1.0),
+            for p in st.layout_block(b, text.get('font_for'), size_scale=float(text.get('size_scale') or 1.0),
                                      fonts_set=text.get('fonts_set'), rng=text.get('rng'),
                                      missing=text.get('missing'),
-                                     missing_glyph=text.get('missing_glyph') or 'box'):
+                                     missing_glyph=text.get('missing_glyph') or 'box',
+                                     font_resolver_for=text.get('font_resolver_for')):
                 c = p.coords
                 for i in range(len(c)):
                     c[i] *= k
@@ -132,20 +161,20 @@ def load_svg(path, tol_mm=0.1, layers=None, stroke_filter=None, units='auto', te
     return out, info
 
 
-def _text_blocks(path, svg, layers, stroke_filter):
+def _viewport_size(svg):
+    vb = getattr(svg, 'viewbox', None)
+    return tuple(float(getattr(vb, dim, None) or getattr(svg, dim, None) or 100.0) for dim in ('width', 'height'))
+
+
+def _text_blocks(path, svg, viewport, layers, stroke_filter):
     """<text> elements -> svg_text.TextBlock list (svgelements px coordinates)."""
     from . import svg_text as st
     with open(path, 'rb') as f:
         if not _HAS_TEXT.search(f.read()):
             return [], []
     root = st.parse_transform(getattr(svg, 'viewbox_transform', None))
-    vb = getattr(svg, 'viewbox', None)
-    vw = float(getattr(vb, 'width', None) or getattr(svg, 'width', None) or 100.0) if vb is not None else \
-        float(getattr(svg, 'width', None) or 100.0)
-    vh = float(getattr(vb, 'height', None) or getattr(svg, 'height', None) or 100.0) if vb is not None else \
-        float(getattr(svg, 'height', None) or 100.0)
     try:
-        return st.extract_text(path, root, (vw, vh), layers=layers, stroke_filter=stroke_filter)
+        return st.extract_text(path, root, viewport, layers=layers, stroke_filter=stroke_filter)
     except Exception:      # malformed XML svgelements tolerated: no text rather than no drawing
         return [], []
 
@@ -153,6 +182,71 @@ def _text_blocks(path, svg, layers, stroke_filter):
 def _layer_of(el):
     # svgelements keeps no parent pointer; inkscape layer id is copied to values
     return el.values.get('inkscape:label') or el.values.get('id')
+
+
+def _polyline(pts, k):
+    points = iter(pts)
+    x, y = next(points)
+    p = Path()
+    p.move_to(x * k, y * k)
+    for x, y in points:
+        p.line_to(x * k, y * k)
+    return p
+
+
+def _dash_style(values, diagonal):
+    raw = str(values.get('stroke-dasharray') or '').strip()
+    if raw in ('', 'none') or values.get('stroke') in (None, 'none'):
+        return (), 0.0
+    from .svg_text import parse_length
+    font_size = parse_length(values.get('font-size')) or 16.0
+    pattern = [parse_length(v, font_size, diagonal) for v in re.split(r'[\s,]+', raw)]
+    if any(d is None or d < 0 or not math.isfinite(d) for d in pattern):
+        return (), 0.0
+    if len(pattern) % 2:
+        pattern *= 2
+    total = sum(pattern)
+    if not total or not math.isfinite(total):
+        return (), 0.0
+    offset = parse_length(values.get('stroke-dashoffset'), font_size, diagonal) or 0.0
+    return pattern, offset if math.isfinite(offset) else 0.0
+
+
+def _dash_polylines(pts, distances, pattern, period, offset):
+    """Cut a flattened subpath by distance in its own SVG user units."""
+    end = distances[-1]
+    origin = -(offset % period)
+    boundaries = list(accumulate(pattern, initial=0.0))
+    pending = None
+    for cycle in range(math.ceil((end - origin) / period)):
+        start = origin + cycle * period
+        for a, b in zip(boundaries[::2], boundaries[1::2]):
+            lo, hi = max(0.0, start + a), min(end, start + b)
+            if hi <= lo:
+                continue
+            if pending is not None and lo <= pending[1]:
+                pending = (pending[0], hi)
+                continue
+            if pending is not None:
+                yield _dash_slice(pts, distances, *pending)
+            pending = (lo, hi)
+    if pending is not None:
+        yield _dash_slice(pts, distances, *pending)
+
+
+def _dash_slice(pts, distances, lo, hi):
+    start = bisect_right(distances, lo) - 1
+    end = bisect_right(distances, hi) - 1
+
+    def at(i, d):
+        x, y = pts[i]
+        if d == distances[i]:
+            return (x, y)
+        nx, ny = pts[i + 1]
+        t = (d - distances[i]) / (distances[i + 1] - distances[i])
+        return (x + (nx - x) * t, y + (ny - y) * t)
+
+    return [at(start, lo), *pts[start + 1:bisect_left(distances, hi)], at(end, hi)]
 
 
 def _flatten(path, tol):

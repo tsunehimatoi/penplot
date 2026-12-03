@@ -28,6 +28,7 @@ from .layout import (OriginSpec, FontsSet, LineAlign, PageInfo, ParagraphFormat,
 
 ALIGN = {'L': LineAlign.LEFT, 'C': LineAlign.CENTER, 'R': LineAlign.RIGHT, 'D': LineAlign.DISPERSE}
 _VAR = re.compile(r'\{\{\s*([^{}\s]+)\s*\}\}')
+SVG_DEFAULT_FONT = 'open-hei-stroke'
 
 
 class ComposeError(Exception):
@@ -476,33 +477,47 @@ def trace_image(path, pr, im=None, cache_dir=None, progress=None):
 
 
 def _svg_font_for(pr, res):
-    """SVG font-family list -> stroke font: text_font_map (family names,
-    case-insensitive, first listed family that is mapped wins) -> text_font_id
-    -> app default font."""
-    from .importers.svg_text import norm_family
-    fmap = {norm_family(k): v for k, v in (pr.get('text_font_map') or {}).items() if v}
+    """Use the text box's character font resolution with each SVG family's primary font."""
+    from .font_resolver import FontResolver
+    from .importers.svg_text import norm_family, split_families
+    fmap = {tuple(map(norm_family, split_families(k))): v
+            for k, v in (pr.get('text_font_map') or {}).items() if v}
+    auto_font = SVG_DEFAULT_FONT if res.fonts.get(SVG_DEFAULT_FONT) else None
+    default_id = pr.get('text_font_id') or res.default_font
+    if not pr.get('text_font_id') and default_id in (None, 'builtin', 'penplot-sans'):
+        default_id = auto_font or default_id
+    resolvers = {}
 
     def font_for(families):
-        for fam in families:
-            fid = fmap.get(norm_family(fam))
-            if fid:
-                return res.font(fid)
-        return res.font(pr.get('text_font_id'))
+        names = tuple(map(norm_family, families))
+        mapped_id = fmap.get(names) or next((fmap[(f,)] for f in names if (f,) in fmap), None)
+        if mapped_id not in resolvers:
+            fid = mapped_id or default_id
+            active_mix = _font_mix(pr, res) if mapped_id is None else None
+            primary = active_mix[0][0] if active_mix else res.font(fid)
+            active_roles = _font_roles(pr, res) or {}
+            if auto_font and not (mapped_id or pr.get('text_font_id') or active_mix or 'fallback' in active_roles):
+                active_roles['fallback'] = res.font(auto_font)
+            resolvers[mapped_id] = FontResolver(primary, active_mix, active_roles)
+        return resolvers[mapped_id]
     return font_for
 
 
 def _svg_text_opts(el, pr, res, warn):
     mode = pr.get('text_mode') or 'font'
     if mode == 'skip':
-        return {'mode': 'skip'}
+        return {'mode': mode}
+    messages = warn['messages'] if warn is not None else []
+    if mode != 'font':
+        return {'mode': mode, 'messages': messages}
     jit = pr.get('text_jitter')
     seed = pr.get('text_seed')
-    return {'mode': mode, 'font_for': _svg_font_for(pr, res),
+    return {'mode': mode, 'font_resolver_for': _svg_font_for(pr, res),
             'size_scale': float(pr.get('text_size_scale') or 1.0),
             'fonts_set': _fonts_set(jit) if jit else None,
-            'rng': random.Random(zlib.crc32(str(el.get('id')).encode('utf-8')) if seed is None else int(seed)),
+            'rng': random.Random(int(seed) if seed is not None else _seed({}, el.get('id'))),
             'missing': warn['missing'] if warn is not None else set(),
-            'messages': warn['messages'] if warn is not None else [],
+            'messages': messages,
             'missing_glyph': pr.get('missing_glyph') or 'box'}
 
 
@@ -753,8 +768,11 @@ def _svg_has_text(path):
 
 def _svg_font_idents(pr, res):
     """Identity (name, size, mtime) of every font an svg element's text may use."""
-    ids = [pr.get('text_font_id')] + sorted(v for v in (pr.get('text_font_map') or {}).values() if v)
-    return _font_idents({'font_id': ids[0], 'font_mix': [{'font_id': f} for f in ids[1:]]}, res)
+    extra = {v for v in (pr.get('text_font_map') or {}).values() if v}
+    if res.fonts.get(SVG_DEFAULT_FONT):
+        extra.add(SVG_DEFAULT_FONT)
+    return _font_idents(dict(pr, font_id=pr.get('text_font_id'),
+                             font_mix=[*(pr.get('font_mix') or []), *({'font_id': f} for f in sorted(extra))]), res)
 
 
 def _cached_element(res, kind, keyobj, build, warn):
@@ -804,7 +822,7 @@ def _element_paths(el, paper, res, variables, mc, warn):
     t = el.get('type')
     pr = el.get('props') or {}
     if t == 'text':
-        key = {'layout_version': 3, 'props': pr, 'text': substitute(pr.get('text', ''), variables), 'id': el.get('id'),
+        key = {'layout_version': 4, 'props': pr, 'text': substitute(pr.get('text', ''), variables), 'id': el.get('id'),
                'fonts': _font_idents(pr, res), 'settings': mc.settings}
         return _cached_element(res, t, key, lambda w: text_box_paths(el, res, variables, mc.settings, w),
                                warn)
@@ -813,10 +831,13 @@ def _element_paths(el, paper, res, variables, mc, warn):
     if t in ('svg', 'dxf'):
         fpath = res.file(pr.get('file_id'))
         key = {'props': pr, 'f': _file_ident(fpath)}
-        if t == 'svg' and (pr.get('text_mode') or 'font') == 'font' and _svg_has_text(fpath):
-            key['fonts'] = _svg_font_idents(pr, res)
-            if pr.get('text_seed') is None and pr.get('text_jitter'):
-                key['id'] = el.get('id')
+        if t == 'svg':
+            from .importers.svg import SVG_LAYOUT_VERSION
+            key['layout_version'] = SVG_LAYOUT_VERSION
+            if (pr.get('text_mode') or 'font') == 'font' and _svg_has_text(fpath):
+                key['fonts'] = _svg_font_idents(pr, res)
+                if pr.get('text_seed') is None and (pr.get('text_jitter') or pr.get('font_mix')):
+                    key['id'] = el.get('id')
         return _cached_element(res, t, key, lambda w: vector_paths(el, res, t, w), warn)
     if t == 'shape':
         return shape_paths(el)

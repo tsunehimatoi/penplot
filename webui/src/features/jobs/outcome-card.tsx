@@ -1,23 +1,21 @@
 /**
  * What happened to a failed/stopped job and what to do next (review §1.6, §3.10):
- * 发生了什么 · 为什么 · 怎么办 — 「从第 N 行续写」 is the primary action; codes live in 技术详情.
+ * 「继续写」 uses the saved job checkpoint. G-code locations live in the technical details.
  */
-import { ChevronDown, CornerDownRight, FileSearch, LifeBuoy, RotateCcw, SkipForward, Terminal } from 'lucide-react'
+import { ChevronDown, CornerDownRight, FileSearch, RotateCcw, SkipForward, Terminal } from 'lucide-react'
 import * as React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '@/api/client'
 import { useJobActions } from '@/api/jobs'
-import { useLive } from '@/api/store'
 import type { Job } from '@/api/types'
 import {
-  Button, Card, Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, NumberField, Skeleton,
+  Button, Card, Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, Skeleton,
 } from '@/components/ui'
 import { explainGrblLine, grblCodeHref } from '@/features/console/grbl-codes'
 import { cn } from '@/lib/cn'
 import { formatDuration } from '@/lib/format'
 import { toast } from '@/lib/toast'
-import { HelpLink } from '@/features/help/HelpLink'
-import { isRecoverable } from './recovery-wizard'
+import { useMachineGate } from '@/features/machine/gate'
 
 interface Story {
   what: string
@@ -34,23 +32,25 @@ function story(job: Job): Story {
     const x = err ? explainGrblLine(err.reply) : null
     const cmd = err?.cmd?.trim().split(/\s+/)[0]
     return {
-      what: err ? `${at}后停止：控制板不认识第 ${err.line ?? '?'} 行的命令${cmd ? ` ${cmd}` : ''}。` : `${at}后因为 G 代码错误停止。`,
+      what: err ? `${at}后停止：控制板拒绝了 G 代码指令${cmd ? ` ${cmd}` : ''}。` : `${at}后因为 G 代码错误停止。`,
       why: x?.hint || '可能是导入的 G 代码不是给 GRBL 写字机用的。',
-      todo: '可以跳过这一行接着写，或者查看这一行的内容。',
+      todo: '可以查看出错的指令，也可以跳过它继续写。',
     }
   }
   if (r.startsWith('alarm')) {
     const x = explainGrblLine(`ALARM:${r.slice(6)}`)
-    return { what: `${at}后写字机报警${x ? `：${x.title}` : ''}。`, why: x?.hint || '控制板进入了报警锁定。', todo: x?.fix || '先解锁并抬笔，确认原点后从中断处续写。' }
+    return { what: `${at}后写字机报警${x ? `：${x.title}` : ''}。`, why: '', todo: '处理报警并解锁后，可以继续写。' }
   }
   switch (r) {
     case 'estop':
-      return { what: `${at}后按了急停。`, why: '急停会立刻停住电机，原点可能已经丢失。', todo: '用恢复向导抬笔、确认原点，然后从中断处续写。' }
+      return { what: `${at}后按了急停。`, why: '', todo: '机器就绪后，可以继续写。' }
+    case 'controller_reset':
+      return { what: `${at}后控制板意外复位。`, why: '', todo: '机器就绪后，可以继续写。' }
     case 'serial_lost':
-      return { what: `${at}后和写字机的 USB 连接断了。`, why: 'USB 线松动、控制板断电或复位都会这样，坐标会丢失。', todo: '重新连接，按恢复向导把笔放回原点，然后续写。' }
+      return { what: `${at}后和写字机的 USB 连接断了。`, why: '', todo: '重新连接后，可以继续写。' }
     case 'process_crash':
     case 'shutdown':
-      return { what: `${at}后服务重启了。`, why: '服务被重启或意外退出，任务被中断。', todo: '用恢复向导检查笔和原点，然后续写。' }
+      return { what: `${at}后服务重启了。`, why: '', todo: '机器重新连接后，可以继续写。' }
     case 'user_stop':
       return { what: `${at}后被手动停止。`, why: '笔已经抬起并回到原点。', todo: '如果纸没动，可以从停下的地方续写。' }
     case 'alarm_locked':
@@ -62,26 +62,21 @@ function story(job: Job): Story {
   }
 }
 
-export function OutcomeCard({ job, onWizard }: { job: Job; onWizard: () => void }) {
+export function OutcomeCard({ job }: { job: Job }) {
   const navigate = useNavigate()
-  const { retry } = useJobActions()
-  const originValid = useLive((s) => !!s.machine?.origin_valid)
-  const acked = job.acked_line ?? 0
+  const { retry, continueJob } = useJobActions()
+  const gate = useMachineGate()
+  const canContinue = gate.canMove && !gate.jobActive
   const err = job.errors?.[0]
-  const [from, setFrom] = React.useState<number>(job.can_retry_from ?? Math.max(1, acked))
+  const checkpoint = job.can_retry_from
+  const errorLine = err?.line
+  const afterError = errorLine && errorLine < job.total_lines ? errorLine + 1 : null
   const [showLine, setShowLine] = React.useState<number | null>(null)
   const s = story(job)
-  const recoverable = isRecoverable(job)
-  const doRetry = (n?: number) =>
-    retry.mutate(
-      { id: job.id, from_line: n },
-      {
-        onSuccess: (j) => {
-          toast.success(n ? `已创建续写任务（从第 ${n} 行）` : '已加入队列', { description: j?.name })
-          navigate(`/jobs/${j.id}`)
-        },
-      },
-    )
+  const doContinue = (n: number) => continueJob.mutate(
+    { id: job.id, from_line: n },
+    { onSuccess: (j) => navigate(`/jobs/${j.id}`) },
+  )
 
   return (
     <Card className="flex flex-col gap-3 border-l-4 border-orange p-4" role="region" aria-label="处理建议">
@@ -91,48 +86,36 @@ export function OutcomeCard({ job, onWizard }: { job: Job; onWizard: () => void 
         <p className="text-subheadline text-label">{s.todo}</p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-quaternary-fill p-2.5">
-        <span className="text-subheadline text-label">从第</span>
-        <NumberField aria-label="从第几行续写" value={from} onChange={setFrom} min={1} max={job.total_lines} step={1} className="w-36" />
-        <span className="text-subheadline text-label">行续写</span>
-        <HelpLink topic="offset" />
-        <span className="text-footnote text-secondary-label">（共 {job.total_lines.toLocaleString()} 行）</span>
-        <Button
-          variant="filled"
-          icon={<CornerDownRight />}
-          className="ml-auto"
-          disabled={!originValid}
-          loading={retry.isPending && retry.variables?.from_line === from}
-          onClick={() => doRetry(from)}
-        >
-          续写
-        </Button>
-      </div>
-      {!originValid ? (
-        <p className="text-footnote text-on-tint-orange">
-          原点已经失效（控制板复位过），直接续写会错位。先用恢复向导把笔放回原来的起点并设为原点。
-        </p>
-      ) : (
-        <p className="text-footnote text-secondary-label">会先抬笔，移动到这一行之前的位置再落笔。纸不要移动。</p>
-      )}
+      {checkpoint != null ? (
+        <p className="text-footnote text-secondary-label">{gate.reason ?? '继续写前请保持笔架和纸张在中断时的位置。'}</p>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
-        {recoverable ? (
-          <Button variant={originValid ? 'gray' : 'filled'} icon={<LifeBuoy />} onClick={onWizard}>
-            恢复向导…
+        {checkpoint != null ? (
+          <Button variant="filled" icon={<CornerDownRight />} disabled={!canContinue || continueJob.isPending}
+            loading={continueJob.isPending && continueJob.variables?.from_line === checkpoint}
+            onClick={() => doContinue(checkpoint)}>
+            继续写
           </Button>
         ) : null}
-        {err?.line ? (
-          <>
-            <Button variant="gray" icon={<SkipForward />} disabled={!originValid} onClick={() => doRetry(err.line! + 1)}>
-              跳过这行续写
-            </Button>
-            <Button variant="gray" icon={<FileSearch />} onClick={() => setShowLine(err.line!)}>
-              查看第 {err.line} 行
-            </Button>
-          </>
+        {afterError != null ? (
+          <Button variant="gray" icon={<SkipForward />} disabled={!canContinue || continueJob.isPending}
+            loading={continueJob.isPending && continueJob.variables?.from_line === afterError}
+            onClick={() => doContinue(afterError)}>
+            跳过出错指令并继续
+          </Button>
         ) : null}
-        <Button variant="gray" icon={<RotateCcw />} loading={retry.isPending && !retry.variables?.from_line} onClick={() => doRetry()}>
+        {errorLine ? (
+          <Button variant="gray" icon={<FileSearch />} onClick={() => setShowLine(errorLine)}>
+            查看出错指令
+          </Button>
+        ) : null}
+        <Button variant="gray" icon={<RotateCcw />} loading={retry.isPending} onClick={() => retry.mutate({ id: job.id }, {
+          onSuccess: (j) => {
+            toast.success('已加入队列', { description: j.name })
+            navigate(`/jobs/${j.id}`)
+          },
+        })}>
           从头重写
         </Button>
       </div>

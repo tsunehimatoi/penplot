@@ -7,8 +7,8 @@ import { expect, test } from '../helpers/fixtures'
  * are provoked through real interfaces: an unsupported G-code word (error:20) and a soft reset during a
  * jog (ALARM:3). USB unplug has no injection hook and stays fixme.
  */
-test.describe('faults & recovery guidance', () => {
-  test('error:N mid-job → job failed(gcode_error) and the UI offers the recovery wizard', async ({ app, page, machine }) => {
+test.describe('faults & recovery', () => {
+  test('error:N mid-job offers direct continuation and lets the user skip the bad line', async ({ app, page, machine }) => {
     const name = uniq('e2e-err')
     const fileId = await machine.importGcode(`${name}.gcode`, plotGcode(120, { extra: ['G5 X1'] }))
     await app.goto('/jobs')
@@ -20,14 +20,15 @@ test.describe('faults & recovery guidance', () => {
     const banner = page.getByText(`「${name}」被中断`)
     await expect(banner).toBeVisible()
     await expect(page.getByText(/G 代码错误/).first()).toBeVisible()
-    await page.getByRole('button', { name: '恢复向导…' }).click()
-    const wizard = page.getByRole('dialog')
-    await expect(wizard).toBeVisible()
-    // the guidance must talk about lifting the pen and the origin before resuming
-    await expect(wizard).toContainText(/抬笔/)
-    await expect(wizard).toContainText(/原点|设零/)
-    await page.keyboard.press('Escape')
-    await expect(wizard).toBeHidden()
+    await expect(page.getByRole('button', { name: '继续写', exact: true })).toBeEnabled()
+    await app.goto(`/jobs/${job.id}`)
+    const retryResponse = page.waitForResponse((r) => r.url().endsWith(`/jobs/${job.id}/retry`) && r.ok())
+    await expect(page.getByRole('spinbutton', { name: /续写/ })).toHaveCount(0)
+    await page.getByRole('button', { name: '跳过出错指令并继续' }).click()
+    const continued = await (await retryResponse).json()
+    await expect(page.getByRole('dialog', { name: '恢复中断的任务' })).toHaveCount(0)
+    const finished = await machine.waitJob(continued.id, ['done', 'failed'], 30_000)
+    expect(finished.status).toBe('done')
   })
 
   test('ALARM:3 (soft reset while moving) → red banner with hint, unlock clears it, origin flagged lost', async ({ app, page, machine }) => {
@@ -59,7 +60,7 @@ test.describe('faults & recovery guidance', () => {
   test.fixme('USB unplug mid-job → job failed(serial_lost), disconnected state with reconnect guidance', async () => {
     // Needs a fault hook: FakeGrbl has unplug() but nothing exposes it (no PENPLOT_FAKE_FAULTS env or
     // dev-only endpoint). Expected per 03 §2.5: job → failed(serial_lost), status pill 未连接, origin_valid=false,
-    // the jobs page shows the recovery wizard; replug → auto reconnect.
+    // the jobs page offers direct continuation after reconnect.
   })
 
   test.fixme('PENPLOT_FAKE_FAULTS=alarm:N / error:N / unplug at line N', async () => {

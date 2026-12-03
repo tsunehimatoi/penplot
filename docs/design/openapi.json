@@ -14574,7 +14574,31 @@
        }
       ],
       "title": "Text Font Id",
-      "description": "stroke font for SVG text; null = app default font"
+      "description": "stroke font for SVG text; null = automatic font"
+     },
+     "font_mix": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/FontMixEntry"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Font Mix"
+     },
+     "font_roles": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FontRoles"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "text_font_map": {
       "anyOf": [
@@ -14589,7 +14613,7 @@
        }
       ],
       "title": "Text Font Map",
-      "description": "SVG font-family name (case-insensitive) -> font id; unmapped families use text_font_id"
+      "description": "SVG font-family name or list (case-insensitive) -> primary stroke font id"
      },
      "text_size_scale": {
       "type": "number",

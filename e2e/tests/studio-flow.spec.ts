@@ -123,6 +123,28 @@ test('paste omits empty clipboard list shells and preserves real lists', async (
   await canvas.getByRole('radio', { name: '可视化' }).click()
   await expect(editor.locator('ol').nth(1)).toHaveAttribute('start', '2')
 
+  const orderedList = '<ol start="2"><li>第一项</li><li>第二项</li></ol>'
+  await paste(editor, '2. 第一项\n3. 第二项', orderedList)
+  await editor.locator('li').last().evaluate((li) => getSelection()?.selectAllChildren(li))
+  await editor.press('Backspace')
+  await expect(editor.locator('li')).toHaveText(['第一项', ''])
+
+  for (const key of ['Backspace', 'Delete']) {
+    await paste(editor, '2. 第一项\n3. 第二项', orderedList)
+    await editor.press('ControlOrMeta+a')
+    await editor.press(key)
+    await expect(editor.locator('ol, li')).toHaveCount(0)
+    await expect(editor).toBeEmpty()
+    await expect(editor).toHaveAttribute('data-empty', 'true')
+    await editor.press('ControlOrMeta+z')
+    await expect(editor.locator('li')).toHaveText(['第一项', '第二项'])
+    await editor.press('ControlOrMeta+Shift+z')
+    await expect(editor.locator('ol, li')).toHaveCount(0)
+    await page.keyboard.insertText('新正文')
+    await expect(editor).toHaveText('新正文')
+    await expect(editor.locator('ol, li')).toHaveCount(0)
+  }
+
   await paste(editor, '普通文本\n下一行')
   await expect(editor.locator('ol')).toHaveCount(0)
   await expect(editor.locator('p')).toHaveText(['普通文本', '下一行'])
@@ -412,4 +434,40 @@ test('flow text keeps existing strokes and follows ruled continuation pages', as
   expect((await outputPaths).ok()).toBe(true)
   await expect(path).toHaveCount(0)
   await expect(textbox).toHaveCount(0)
+})
+
+test('Unicode subscript digits match formatted digits on canvas and in exported G-code', async ({ page }) => {
+  const sources = ['<p>A, D₃, E, K₃, B₁₂, C.</p>', '<p>A, D<sub>3</sub>, E, K<sub>3</sub>, B<sub>12</sub>, C.</p>']
+  const outputs: { ink: string | null; gcode: string }[] = []
+  await page.goto('/welcome')
+  await page.getByRole('button', { name: '以后再说' }).click()
+  await expect(page).toHaveURL(/\/studio/)
+
+  for (const text of sources) {
+    const name = uniq('E2E维生素下标')
+    const saved = await page.request.post('/api/v1/projects', { data: {
+      name,
+      doc: { name, pages: [{ id: 'p1', elements: [{
+        id: 'vitamins', type: 'flow_text', props: { text, format: 'html', font_id: 'builtin', seed: 42 },
+      }] }] },
+    } })
+    await expect(saved).toBeOK()
+    const { id } = await saved.json()
+    await page.goto(`/studio/${id}`)
+    const canvas = page.locator('[data-studio-canvas]')
+    const editor = canvas.locator('[data-inline-editor="vitamins"]').getByRole('textbox')
+    await editor.focus()
+    await expect(editor).toBeFocused()
+    const strokes = canvas.locator('g[data-el="vitamins"] > path')
+    await expect(strokes).toHaveAttribute('d', /M.+L/)
+
+    const rendered = await page.request.post(`/api/v1/projects/${id}/render`, { data: {} })
+    await expect(rendered).toBeOK()
+    const result = await rendered.json()
+    expect(result.pages[0].warnings.missing_glyphs).toEqual([])
+    const gcode = await page.request.get(`/api/v1/render/${result.rid}/pages/0/gcode`)
+    await expect(gcode).toBeOK()
+    outputs.push({ ink: await strokes.getAttribute('d'), gcode: await gcode.text() })
+  }
+  expect(outputs[0]).toEqual(outputs[1])
 })

@@ -221,6 +221,7 @@ class Diagnostics:
                         "DESC LIMIT 1")
         lj = c.jobs.to_api(last) if last else None
         recent_job = lj if lj and (time.time() - (lj['finished_at'] or 0) < 6 * 3600) else None
+        resume_line = recent_job.get('can_retry_from') if recent_job else None
 
         def step(sid, title, detail='', action=None, done=False):
             steps.append({'id': sid, 'title': title, 'detail': detail, 'action': action, 'done': done})
@@ -234,14 +235,14 @@ class Diagnostics:
             reasons.append('alarm')
             a = st.get('last_alarm') or {}
             step('alarm', '看清报警原因', '%s %s' % (a.get('text', 'ALARM'), a.get('hint', '')))
-            step('unlock', '解锁', '解锁后坐标可能已经失效', {'method': 'POST', 'path': '/api/v1/machine/unlock',
+            step('unlock', '解锁', '', {'method': 'POST', 'path': '/api/v1/machine/unlock',
                                                          'body': {}})
         if st['connected'] and (st['grbl_state'] or '').startswith('Hold') and c.jobs.active is None:
             reasons.append('hold')
             step('hold', '解除机器暂停', '写字机处于暂停（进给保持）状态，可能按了机器上的暂停键，或断线重连后保留了暂停；'
                  '清除后缓冲里剩下的动作会被丢弃',
                  {'method': 'POST', 'path': '/api/v1/machine/clear-hold', 'body': {}})
-        if not st['origin_valid']:
+        if not st['origin_valid'] and resume_line is None:
             reasons.append('origin_invalid')
             step('lift', '抬起笔', '笔的高度未知：用 Z 点动把笔抬离纸面（每次 1 mm）',
                  {'method': 'POST', 'path': '/api/v1/machine/jog', 'body': {'dz': -1}})
@@ -250,12 +251,12 @@ class Diagnostics:
                  {'method': 'POST', 'path': '/api/v1/machine/zero', 'body': {'axes': 'xyz'}})
         if recent_job:
             reasons.append('job_%s' % recent_job['status'])
-            frm = recent_job.get('can_retry_from')
-            if frm and st['origin_valid'] and recent_job['reason'] not in ('process_crash', 'serial_lost'):
-                step('retry', '从第 %d 行续写' % frm, '原点没变，可以接着写（会重画几笔，笔迹叠在一起看不出来）',
-                     {'method': 'POST', 'path': '/api/v1/jobs/%s/retry' % recent_job['id'], 'body': {'from_line': frm}})
+            if resume_line is not None:
+                step('retry', '继续写', '保持笔架和纸张在中断时的位置',
+                     {'method': 'POST', 'path': '/api/v1/jobs/%s/retry' % recent_job['id'],
+                      'body': {'from_line': resume_line}})
             else:
-                step('retry', '重新开始这个任务', '原点已经变了，只能从头写：换一张纸',
+                step('retry', '重新开始这个任务', '',
                      {'method': 'POST', 'path': '/api/v1/jobs/%s/retry' % recent_job['id'], 'body': {}})
         a = c.jobs.active
         if a is not None and a.status == 'paused':

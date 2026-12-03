@@ -233,9 +233,11 @@ class SvgProps(VectorProps):
     text_mode: Literal['font', 'outline', 'skip'] = Field(
         'font', description='SVG <text>: font = draw with a single-stroke font; outline = only outlines the file '
                             'already has (live text is not drawn, warning); skip = ignore text')
-    text_font_id: Optional[str] = Field(None, description='stroke font for SVG text; null = app default font')
+    text_font_id: Optional[str] = Field(None, description='stroke font for SVG text; null = automatic font')
+    font_mix: Optional[list[FontMixEntry]] = None
+    font_roles: Optional[FontRoles] = None
     text_font_map: Optional[dict[str, str]] = Field(
-        None, description='SVG font-family name (case-insensitive) -> font id; unmapped families use text_font_id')
+        None, description='SVG font-family name or list (case-insensitive) -> primary stroke font id')
     text_size_scale: float = Field(1.0, gt=0, le=10, description='multiplies every SVG font-size (baselines stay put)')
     text_jitter: Optional[Jitter] = Field(None, description='handwriting jitter (subset: randomFontSize, random[XY]Scale, '
                                                             'randomRotate, randomY, randomSpace, baseLine, simple)')

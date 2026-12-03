@@ -9,6 +9,7 @@ import time
 from ...gcode import analyze_gcode
 from ...layout import OriginSpec
 from ...machine import Sender
+from ...machine.grbl import GrblController, jnum
 from ..db import jdump, jload
 from ..errors import ApiError, not_found
 
@@ -38,7 +39,9 @@ class ActiveJob:
         self.end_reason = None        # set before abort: estop / user_stop / shutdown
         self.errors = []
         self.last_ckpt = 0.0
-        self.origin_epoch = None
+        self.origin = jload(row['origin'], {}) or {}
+        self.continuation = jload(row['source'], {}).get('from_line') is not None
+        self.last_position = None
         self.stop_on_error = True
         self.finishing = False
 
@@ -181,14 +184,26 @@ class JobService:
                 'batch_seq': r['seq'] if r['batch_id'] else None}
 
     def checkpoint(self, force=False):
+        with self._lock:
+            a = self.active
+            if a is None or a.sender is None:
+                return
+            now = time.time()
+            if force or now - a.last_ckpt >= 1:
+                a.last_ckpt = now
+                self.db.execute('UPDATE jobs SET acked_line=?, elapsed_s=?, origin=? WHERE id=?',
+                                (a.sender.acked_line, a.elapsed(now), self._saved_origin(a), a.id))
+
+    def record_position(self, controller):
         a = self.active
-        if a is None or a.sender is None:
-            return
-        now = time.time()
-        if force or now - a.last_ckpt >= 15:
-            a.last_ckpt = now
-            self.db.execute('UPDATE jobs SET acked_line=?, elapsed_s=? WHERE id=?',
-                            (a.sender.acked_line, a.elapsed(now), a.id))
+        if (a is not None and a.sender is not None and self.m.origin_valid
+                and a.origin.get('epoch') == self.m.origin_epoch
+                and isinstance(controller, GrblController) and controller.wpos):
+            a.last_position = controller.wpos
+
+    @staticmethod
+    def _saved_origin(a):
+        return jdump({**a.origin, 'last_position': a.last_position})
 
     # ------------------------------------------------------------ transitions
     def _set_status(self, job_id, frm, to, reason=None, publish=True, **cols):
@@ -238,7 +253,7 @@ class JobService:
                 self.m.pending_profile = None
                 self.m.load_profile(pend)
             self._set_status(a.id, frm, to, reason, finished_at=time.time(), acked_line=acked,
-                             elapsed_s=el, errors=jdump(errs[-50:]))
+                             elapsed_s=el, errors=jdump(errs[-50:]), origin=self._saved_origin(a))
         if to == 'done' and a.analysis.est_s > 30 and el > 0:
             old = float(self.ctx.settings.value('eta_factor', 1.0))
             k = max(0.5, min(3.0, el / a.analysis.est_s))
@@ -263,7 +278,7 @@ class JobService:
                 self.ctx.attention('job_done', '「%s」写完了' % name, 'info', 'done', job_id=a.id, batch_id=bid)
         elif to == 'failed':
             msg = {'serial_lost': '串口断开', 'process_crash': '服务异常重启', 'gcode_error': '固件拒绝了一行 G 代码',
-                   'alarm_locked': '机器处于报警锁定'}.get(reason, reason or '')
+                   'alarm_locked': '机器处于报警锁定', 'controller_reset': '控制板意外复位'}.get(reason, reason or '')
             if reason and reason.startswith('alarm:'):
                 msg = '机器报警（%s）' % reason.upper()
             self.ctx.attention('job_failed', '「%s」失败：%s' % (name, msg), 'error', 'error', job_id=a.id, reason=reason)
@@ -342,7 +357,7 @@ class JobService:
         return self.get(ids[0])
 
     async def _insert(self, text, source, name, prof, overrides, batch_id=None, seq=1, src_path=None,
-                      origin_extra=None):
+                      origin_extra=None, apply_placement=True):
         """Sanitize + analyse in a task child (P1/P10), store the clean G-code, insert the row."""
         jid = 'j' + secrets.token_hex(4)
         path = os.path.join(self.cfg.jobs_dir, jid + '.gcode')
@@ -354,7 +369,7 @@ class JobService:
             src_path = tmp
         task = self.ctx.tasks.submit('prepare_job_gcode', {'src': src_path, 'dst': path, 'profile_doc': prof['doc'],
                                                            'overrides': overrides,
-                                                           'apply_placement': bool(source.get('file_id'))})
+                                                           'apply_placement': bool(source.get('file_id')) and apply_placement})
         try:
             a = await self.ctx.tasks.wait(task, 300)
         finally:
@@ -513,15 +528,11 @@ class JobService:
             set_zero = org.get('set_zero_at_start')
         if set_zero is None:
             set_zero = bool((snap.get('settings') or {}).get('autoSetZero', True))
-        if not set_zero and not m.origin_valid:
+        continuation = jload(r['source'], {}).get('from_line') is not None
+        if continuation:
+            set_zero = False
+        elif not set_zero and not m.origin_valid:
             raise ApiError(409, 'origin_invalid', '原点无效：请先设零，或开始时设零')
-        need_epoch = org.get('require_epoch')
-        if need_epoch is not None:
-            if set_zero:
-                raise ApiError(409, 'origin_invalid', '续写任务不能重新设零（会写偏）')
-            if need_epoch != m.origin_epoch or not m.origin_valid:
-                raise ApiError(409, 'origin_invalid', '原点在原任务之后变过（设零/复位/重连），不能从中间续写；'
-                               '只能从头开始', {'expected_epoch': need_epoch, 'epoch': m.origin_epoch})
         # Z joins the start-time zero when the operator confirmed the pen is up, or
         # the profile says so (settings.zeroZAtStart: the pen is always parked up
         # at the start point). Otherwise P6 holds: Z is never zeroed implicitly.
@@ -592,7 +603,26 @@ class JobService:
         st = c.query_status(2.0) if hasattr(c, 'query_status') else 'Idle'
         if st and st.startswith('Alarm'):
             raise ApiError(409, 'alarm_locked', '机器处于报警锁定状态，请先解锁')
-        if set_zero:
+        if a.continuation:
+            if st != 'Idle':
+                raise ApiError(409, 'machine_busy', '请等写字机停止移动后再续写')
+            epoch = a.origin.get('require_epoch')
+            if m.origin_valid and epoch != m.origin_epoch:
+                raise ApiError(409, 'position_changed', '写字机已为其他位置定位，请从头打印这个任务')
+            if not m.origin_valid:
+                if not isinstance(c, GrblController):
+                    raise ApiError(409, 'resume_unsupported', '此控制器尚不支持掉线后恢复写字坐标')
+                pos = a.origin.get('resume_position')
+                if pos is None:
+                    # Older queued continuations have only the generated preamble.
+                    pos = a.analysis.state_at(5)[:3]
+                coords = ''.join('%s%s' % (axis, jnum(value)) for axis, value in zip('XYZ', pos))
+                if not c.send('G21 G90 G10 L20 P0 ' + coords, True):
+                    raise ApiError(409, 'position_restore_failed', '恢复笔的位置失败')
+                m.origin_valid = m.z_valid = True
+                m.origin_epoch += 1
+                a.last_position = tuple(pos)
+        elif set_zero:
             # P6: XY only, unless Z was explicitly allowed (pen confirmed up /
             # profile zeroZAtStart): then the current Z (pen at rest) becomes Z0
             zero_z = getattr(a, 'zero_z', False)
@@ -610,12 +640,13 @@ class JobService:
                 raise ApiError(409, 'zero_failed', '设零失败')
             m.origin_valid = True
             m.origin_epoch += 1
-        a.origin_epoch = m.origin_epoch
-        org = jload(a.row['origin'], {}) or {}
-        org['epoch'] = m.origin_epoch
-        self.db.execute('UPDATE jobs SET origin=? WHERE id=?', (jdump(org), a.id))
+        a.origin['epoch'] = m.origin_epoch
+        if a.continuation:
+            a.origin['require_epoch'] = m.origin_epoch
+        self.db.execute('UPDATE jobs SET origin=? WHERE id=?', (self._saved_origin(a), a.id))
         if not c.pen_cmd_for(a.mc, True) or not c.send(c.pen_cmd_for(a.mc, True), True):
             raise ApiError(409, 'pen_failed', '抬笔失败')
+        m.pen_state = 'up'
         if a.end_reason:
             raise ApiError(409, a.end_reason, '已中止')
         s = Sender(c, stop_on_error=a.stop_on_error, machine=a.mc, allow_dollar=False)
@@ -657,13 +688,18 @@ class JobService:
             code = m.ctrl.alarm_code if m.ctrl else None
             self._finish(a, 'failed', 'alarm:%s' % (code if code is not None else '?'))
             return
+        if a.end_reason == 'controller_reset':
+            self._finish(a, 'failed', a.end_reason)
+            return
         # last ok = accepted into the planner: wait until the moves are done
         if a.status != 'stopping' and not s.stopped:
             pass
         ok = self._wait_idle(a, 600)
         if a.end_reason == 'estop' or self.active is not a:
             return
-        if not ok and m.ctrl is not None and not m.ctrl.connected:
+        if a.end_reason == 'controller_reset':
+            self._finish(a, 'failed', a.end_reason)
+        elif not ok and m.ctrl is not None and not m.ctrl.connected:
             self._finish(a, 'failed', 'serial_lost')
         elif s.errors and a.stop_on_error:
             self._finish(a, 'failed', 'gcode_error')
@@ -689,6 +725,7 @@ class JobService:
                 continue
             st = c.state or ''
             if st.startswith('Idle'):
+                self.record_position(c)
                 return True
             if st.startswith('Alarm'):
                 return False
@@ -821,6 +858,13 @@ class JobService:
                 a.sender.abort()
             self._finish(a, 'aborted', reason)
 
+    def on_controller_reset(self):
+        a = self.active
+        if a is not None and (a.sender is None or not a.sender.alarm):
+            a.end_reason = 'controller_reset'
+            if a.sender is not None:
+                a.sender.abort()
+
     # ------------------------------------------------------------ retry
     async def retry(self, job_id, from_line=None, in_place=False):
         r = self._row(job_id)
@@ -842,23 +886,24 @@ class JobService:
             self.db.one('SELECT id FROM profiles WHERE id=?', (r['profile_id'],)) else self.ctx.profiles.active()
         ov = jload(r['overrides'], {}) or {}
         src = jload(r['source'], {})
-        if not from_line or from_line <= 1:
-            jid = await self._insert(None, src, r['name'], prof, ov, r['batch_id'], r['seq'], src_path=path)
+        if from_line is None:
+            if src.get('from_line') is not None:
+                return await self.retry(src['retry_of'])
+            jid = await self._insert(None, src, r['name'], prof, ov, r['batch_id'], r['seq'], src_path=path,
+                                     apply_placement=False)
             return self.get(jid)
-        if not self.m.origin_valid:
-            raise ApiError(409, 'origin_invalid', '原点已失效，不能从中间继续（请重新设零后从头开始）')
         if 'G20' in text.upper().replace(' ', ''):
             raise ApiError(400, 'inch_retry_unsupported', '英制（G20）G 代码不支持从中间续写，只能从头开始')
         from ..printcfg import effective
+        prof = {**prof, 'doc': jload(r['profile_snapshot'], {}) or prof['doc']}
         mc, _o, _org = effective(prof['doc'], {}, ov)
         an = self._load_job_analysis(path, mc, text)[1]
         lines = [ln.strip() for ln in text.split('\n') if ln.strip()]
         if from_line > len(lines):
             raise ApiError(400, 'bad_line', '行号超出范围')
-        x, y, z, absolute = an.state_at(from_line - 1)
+        x, y, _z, absolute = an.state_at(from_line - 1)
         g = mc.grbl
         pen_down = bool(an.pen[from_line - 2]) if from_line >= 2 and an.pen else False
-        from ...machine.grbl import jnum
         up = 'G1G90 Z%sF%d' % (jnum(g.zOff), g.zSpeed) if g.type == 'Stepper' else 'M5'
         dn = 'G1G90 Z%sF%d' % (jnum(g.zOn), g.zSpeed) if g.type == 'Stepper' else 'M3S%d' % g.laserS
         pre = [up, 'G21', 'G90', 'F%d' % mc.settings.feedRate,
@@ -872,12 +917,19 @@ class JobService:
         src['retry_of'] = job_id
         src['from_line'] = from_line
         org = jload(r['origin'], {}) or {}
-        epoch = org.get('epoch')
-        if epoch is None or epoch != self.m.origin_epoch:
-            raise ApiError(409, 'origin_invalid', '原点在原任务之后变过（设零/复位/重连），不能从中间续写；只能从头开始')
-        jid = await self._insert(body, src, '%s（从第 %d 行）' % (r['name'], from_line), prof, ov,
+        # Old jobs have no reported stop position. Estimate it from the saved
+        # progress independently of the line the user chose to replay.
+        pos = org.get('last_position')
+        if pos is None:
+            stopped_at = max(0, min(len(lines), r['acked_line'] or 0) - PLANNER_BLOCKS)
+            pos = an.state_at(stopped_at)[:3]
+        name = r['name']
+        if not name.endswith('（续写）'):
+            name = name[:196] + '（续写）'
+        jid = await self._insert(body, src, name, prof, ov,
                                  r['batch_id'], r['seq'],
-                                 origin_extra={'set_zero_at_start': False, 'require_epoch': epoch})
+                                 origin_extra={'set_zero_at_start': False, 'require_epoch': org.get('epoch'),
+                                               'resume_position': pos}, apply_placement=False)
         return self.get(jid)
 
     async def frame(self, job_id, body):
